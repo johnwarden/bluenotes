@@ -3,9 +3,11 @@ import {describe, expect, it, jest} from '@jest/globals'
 
 import {
   isOauthAppViewGetProfilePath,
+  isOauthGetSessionPath,
   oauthAgentToSessionAccount,
   oauthResumeSession,
   protectOauthSessionFromAppViewGetProfile,
+  protectOauthSessionFromGetSessionInvalidToken,
   publicAppViewGetProfileUrl,
   toPublicAppViewProfileUrl,
 } from '../oauth-agent'
@@ -44,6 +46,7 @@ function oauthSession(overrides?: {
     scope: string
     iss: string
   }>
+  fetchHandler?: (pathname: string, init?: RequestInit) => Promise<Response>
 }) {
   return {
     did: 'did:plc:alice',
@@ -57,6 +60,7 @@ function oauthSession(overrides?: {
           scope: 'atproto transition:generic',
           iss: 'https://bsky.social',
         })),
+    fetchHandler: overrides?.fetchHandler,
   }
 }
 
@@ -68,7 +72,7 @@ function mockPublicProfileFetch(handle: string | null, ok = true) {
 }
 
 describe('oauthAgentToSessionAccount', () => {
-  it('does not call PDS getSession or DPoP getProfile (401 would delete the session)', async () => {
+  it('skips getSession when fetchHandler is missing and never uses DPoP getProfile', async () => {
     const fetchMock = mockPublicProfileFetch('jonathanwarden.com')
     const agent = {
       configureProxy: jest.fn(),
@@ -105,6 +109,7 @@ describe('oauthAgentToSessionAccount', () => {
         handle: 'jonathanwarden.com',
         isOauthSession: true,
         pdsUrl: 'https://truffle.us-east.host.bsky.network',
+        emailConfirmed: undefined,
       })
       expect(agent.com.atproto.server.getSession).not.toHaveBeenCalled()
       expect(agent.app.bsky.actor.getProfile).not.toHaveBeenCalled()
@@ -148,6 +153,61 @@ describe('oauthAgentToSessionAccount', () => {
       expect(account.isOauthSession).toBe(true)
       expect(agent.com.atproto.server.getSession).not.toHaveBeenCalled()
       expect(agent.app.bsky.actor.getProfile).not.toHaveBeenCalled()
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('reads email fields from PDS getSession when fetchHandler succeeds', async () => {
+    const fetchMock = mockPublicProfileFetch('alice.test')
+    const fetchHandler = jest.fn((_pathname: string, _init?: RequestInit) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            did: 'did:plc:alice',
+            handle: 'alice.test',
+            email: 'alice@example.com',
+            emailConfirmed: true,
+            emailAuthFactor: false,
+          }),
+        ),
+      ),
+    )
+
+    try {
+      const account = await oauthAgentToSessionAccount(
+        {},
+        oauthSession({fetchHandler}) as unknown as OAuthSession,
+      )
+
+      expect(fetchHandler).toHaveBeenCalledWith(
+        '/xrpc/com.atproto.server.getSession',
+        expect.objectContaining({method: 'GET'}),
+      )
+      expect(account.email).toBe('alice@example.com')
+      expect(account.emailConfirmed).toBe(true)
+      expect(account.emailAuthFactor).toBe(false)
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('leaves email fields unset when getSession fails', async () => {
+    const fetchMock = mockPublicProfileFetch('alice.test')
+    const fetchHandler = jest.fn((_pathname: string, _init?: RequestInit) =>
+      Promise.resolve(new Response('nope', {status: 401})),
+    )
+
+    try {
+      const account = await oauthAgentToSessionAccount(
+        {},
+        oauthSession({fetchHandler}) as unknown as OAuthSession,
+      )
+
+      expect(fetchHandler).toHaveBeenCalled()
+      expect(account.email).toBeUndefined()
+      expect(account.emailConfirmed).toBeUndefined()
+      expect(account.emailAuthFactor).toBeUndefined()
     } finally {
       fetchMock.mockRestore()
     }
@@ -211,6 +271,65 @@ describe('protectOauthSessionFromAppViewGetProfile', () => {
     } finally {
       fetchMock.mockRestore()
     }
+  })
+})
+
+describe('protectOauthSessionFromGetSessionInvalidToken', () => {
+  it('matches getSession paths including absolute PDS URLs', () => {
+    expect(isOauthGetSessionPath('/xrpc/com.atproto.server.getSession')).toBe(
+      true,
+    )
+    expect(
+      isOauthGetSessionPath(
+        'https://truffle.us-east.host.bsky.network/xrpc/com.atproto.server.getSession',
+      ),
+    ).toBe(true)
+    expect(
+      isOauthGetSessionPath('/xrpc/com.atproto.server.createSession'),
+    ).toBe(false)
+  })
+
+  it('strips invalid_token from getSession 401 so fetchHandler will not delStored', async () => {
+    const dpopFetch = jest.fn(
+      (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Promise.resolve(
+          new Response('{}', {
+            status: 401,
+            headers: {
+              'WWW-Authenticate': 'DPoP error="invalid_token"',
+            },
+          }),
+        ),
+    )
+    const session = {dpopFetch}
+    protectOauthSessionFromGetSessionInvalidToken(session)
+
+    const res = await session.dpopFetch(
+      'https://truffle.us-east.host.bsky.network/xrpc/com.atproto.server.getSession',
+    )
+    expect(res.status).toBe(401)
+    expect(res.headers.get('WWW-Authenticate')).toBeNull()
+  })
+
+  it('does not strip invalid_token from unrelated 401s', async () => {
+    const dpopFetch = jest.fn(
+      (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Promise.resolve(
+          new Response('{}', {
+            status: 401,
+            headers: {
+              'WWW-Authenticate': 'DPoP error="invalid_token"',
+            },
+          }),
+        ),
+    )
+    const session = {dpopFetch}
+    protectOauthSessionFromGetSessionInvalidToken(session)
+
+    const res = await session.dpopFetch(
+      'https://truffle.us-east.host.bsky.network/xrpc/com.atproto.repo.createRecord',
+    )
+    expect(res.headers.get('WWW-Authenticate')).toContain('invalid_token')
   })
 })
 
