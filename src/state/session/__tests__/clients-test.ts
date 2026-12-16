@@ -255,6 +255,66 @@ describe('buildChatClient', () => {
     expect(headers.get('authorization')).toBe('Bearer access-jwt')
   })
 
+  it('emits the chat proxy header when EXPO_PUBLIC_CHAT_PROXY_DID is set', async () => {
+    /*
+     * CHAT_PROXY_SERVICE is fixed at module load. Reset the registry after
+     * setting the env var so clients.ts re-reads it, and reload PasswordSession
+     * from the same graph so the new Client and Agent are one lex copy.
+     */
+    const previous = process.env.EXPO_PUBLIC_CHAT_PROXY_DID
+    process.env.EXPO_PUBLIC_CHAT_PROXY_DID = 'did:web:chat.test'
+    try {
+      jest.resetModules()
+      const {CHAT_PROXY_SERVICE: chatProxy} =
+        require('#/lib/constants') as typeof import('#/lib/constants')
+      const {buildChatClient: buildChat} =
+        require('../clients') as typeof import('../clients')
+
+      expect(chatProxy).toBe('did:web:chat.test#bsky_chat')
+      expect(buildChat).not.toBe(buildChatClient)
+
+      const {PasswordSession: IsolatedSession} =
+        require('@atproto/lex-password-session') as typeof import('@atproto/lex-password-session')
+      const {sessionAccountToSessionData: toSessionData} =
+        require('../session-data') as typeof import('../session-data')
+      const {chat: isolatedChat} =
+        require('#/lexicons') as typeof import('#/lexicons')
+      const mockFetch = require('./mock-fetch') as typeof import('./mock-fetch')
+
+      const isolatedFetch = mockFetch.makeMockFetch({
+        'app.bsky.actor.getProfile': () =>
+          mockFetch.json({
+            did: mockFetch.DID,
+            handle: mockFetch.HANDLE,
+          }),
+      })
+      const session = new IsolatedSession(
+        toSessionData(mockFetch.makeAccount()),
+        {fetch: mockFetch.asFetch(isolatedFetch)},
+      )
+
+      await buildChat(session)
+        .call(isolatedChat.bsky.convo.listConvos, {})
+        .catch(() => {})
+
+      expect(urlsOf(isolatedFetch).join()).toContain(
+        'chat.bsky.convo.listConvos',
+      )
+      expect(
+        headersFor(isolatedFetch, 'chat.bsky.convo.listConvos').get(
+          'atproto-proxy',
+        ),
+      ).toBe('did:web:chat.test#bsky_chat')
+    } finally {
+      if (previous === undefined) {
+        delete process.env.EXPO_PUBLIC_CHAT_PROXY_DID
+      } else {
+        process.env.EXPO_PUBLIC_CHAT_PROXY_DID = previous
+      }
+      jest.resetModules()
+    }
+  })
+
   it('emits a global app labeler once, redacted', async () => {
     const client = buildChatClient(makeSession(fetchMock))
     configureGlobalAppLabelers(['did:plc:global-labeler'])
