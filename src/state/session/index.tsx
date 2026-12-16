@@ -48,6 +48,7 @@ export type {SessionAccount} from '#/state/session/types'
 
 import {shouldDiscardSessionLogin} from '#/lib/oauth/oauth-init-policy'
 import {clearPersistedQueryStorage} from '#/lib/persisted-query-storage'
+import {logger} from '#/logger'
 import {
   type SessionApiContext,
   type SessionStateContext,
@@ -483,27 +484,40 @@ export function Provider({children}: React.PropsWithChildren<{}>) {
     const liveAccount = live.accounts.find(
       a => a.did === live.currentBundleState.did,
     )
-    if (liveAccount?.isOauthSession) {
-      // PDS getSession 401s DPoP tokens and would delStored the OAuth session.
-      return
-    }
     const signal = cancelPendingTask()
     /* getSession targets the PDS; only the persisted account fields are patched. */
-    const data = await bundle.pdsClient.call(com.atproto.server.getSession, {})
-    if (signal.aborted) return
-    store.dispatch({
-      type: 'partial-refresh-session',
-      /*
-       * Read the did off the response rather than the session: the bundle may
-       * have been disposed while the request was in flight, and the live
-       * getters throw in that state.
-       */
-      accountDid: data.did,
-      patch: {
-        emailConfirmed: data.emailConfirmed,
-        emailAuthFactor: data.emailAuthFactor,
-      },
-    })
+    try {
+      const data = await bundle.pdsClient.call(
+        com.atproto.server.getSession,
+        {},
+      )
+      if (signal.aborted) return
+      store.dispatch({
+        type: 'partial-refresh-session',
+        /*
+         * Read the did off the response rather than the session: the bundle may
+         * have been disposed while the request was in flight, and the live
+         * getters throw in that state.
+         */
+        accountDid: data.did,
+        patch: {
+          emailConfirmed: data.emailConfirmed,
+          emailAuthFactor: data.emailAuthFactor,
+        },
+      })
+    } catch (error) {
+      if (liveAccount?.isOauthSession) {
+        /*
+         * OAuth getSession is best-effort. The bundle wraps DPoP 401
+         * invalid_token so this failure cannot delStored the session.
+         */
+        logger.warn(`oauth: partialRefreshSession getSession skipped`, {
+          message: error,
+        })
+        return
+      }
+      throw error
+    }
   }, [store, cancelPendingTask])
 
   /**
