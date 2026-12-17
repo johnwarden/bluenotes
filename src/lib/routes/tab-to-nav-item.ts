@@ -8,6 +8,9 @@ export type SharedNavTab =
   | 'Notifications'
   | 'MyProfile'
 
+export type SidebarTab =
+  SharedNavTab | 'Atmosphere' | 'Feeds' | 'Lists' | 'Bookmarks' | 'Settings'
+
 export const TAB_TO_NAV_ITEM: Record<
   SharedNavTab,
   Events['nav:click']['item']

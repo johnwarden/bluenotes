@@ -68,12 +68,12 @@ production-vars.just
 ios/
 android/
 
-# Exclude entire subprojects that aren't needed for main app build
-bskyembed/
-bskyogcard/
-bskylink/
-# Keep only what's needed from bskyembed for the main build
-!bskyembed/package.json
+# Do not exclude bskyembed/, bskylink/, or bskyogcard/. This file is shared
+# by Dockerfile, Dockerfile.embedr, Dockerfile.bskylink, and
+# Dockerfile.bskyogcard. A blanket ignore made verify-containers fail:
+# COPY ./bskylink/certs not found, and embedr frozen-lockfile because
+# only bskyembed/package.json reached the build (no pnpm-lock.yaml).
+# Subproject node_modules are ignored above.
 
 # Exclude testing and coverage
 coverage/
@@ -166,8 +166,7 @@ bskyogcard/src/assets/fonts/noto-*
 !package.json
 !pnpm-lock.yaml
 !babel.config.js
-!metro.config.js
-!webpack.config.js
+!metro.config.ts
 !app.config.js
 !tsconfig*.json
 !lingui.config.js

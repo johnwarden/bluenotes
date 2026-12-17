@@ -12,7 +12,6 @@ import {type NavigationProp} from '#/lib/routes/types'
 import {makeRecordUri} from '#/lib/strings/url-helpers'
 import {s} from '#/lib/styles'
 import {listenSoftReset} from '#/state/events'
-import {FeedFeedbackProvider, useFeedFeedback} from '#/state/feed-feedback'
 import {useCommunityNotesConfig} from '#/state/queries/community-notes-config'
 import {
   isFeedSourceFeedInfo,
@@ -31,7 +30,6 @@ import {FAB} from '#/view/com/util/fab/FAB'
 import {Button} from '#/view/com/util/forms/Button'
 import {type ListRef} from '#/view/com/util/List'
 import {LoadLatestBtn} from '#/view/com/util/load-latest/LoadLatestBtn'
-import {PostFeedLoadingPlaceholder} from '#/view/com/util/LoadingPlaceholder'
 import {Text} from '#/view/com/util/text/Text'
 import {CustomFeedHeader} from '#/screens/CustomFeed/components/CustomFeedHeader'
 import {useTheme} from '#/alf'
@@ -39,7 +37,9 @@ import {CommunityNotesRightPane} from '#/components/CommunityNotes/CommunityNote
 import {EditBig_Stroke2_Corner2_Rounded as EditBigIcon} from '#/components/icons/EditBig'
 import {HashtagWide_Stroke1_Corner0_Rounded as HashtagWideIcon} from '#/components/icons/Hashtag'
 import * as Layout from '#/components/Layout'
+import {PostFeedSkeleton} from '#/components/PostFeedSkeleton'
 import {IS_NATIVE} from '#/env'
+import {FeedFeedbackProvider, useFeedFeedback} from '#/features/feedFeedback'
 import {type CommunityNotesFeedTab} from './constants'
 
 interface Props {
@@ -110,7 +110,7 @@ export function CommunityNotesFeedScreen({tab}: Props) {
     </Layout.Screen>
   ) : (
     <Layout.Screen>
-      <PostFeedLoadingPlaceholder />
+      <PostFeedSkeleton />
       <CommunityNotesRightPane />
     </Layout.Screen>
   )
@@ -134,7 +134,7 @@ function CommunityNotesFeedScreenInner({
   const [hasNew, setHasNew] = useState(false)
 
   const {data: info} = useFeedSourceInfoQuery({uri})
-  const feedFeedback = useFeedFeedback(info, hasSession)
+  const feedFeedback = useFeedFeedback(info, hasSession, 'feed')
 
   // Derive display mode from tab - only 'rated_helpful' tab shows rated helpful notes
   const displayMode =
@@ -158,7 +158,7 @@ function CommunityNotesFeedScreenInner({
 
   const {openComposer} = useOpenComposer()
   const onPressCompose = useCallback(() => {
-    openComposer({})
+    openComposer({logContext: 'Fab'})
   }, [openComposer])
 
   useEffect(() => {
@@ -200,7 +200,7 @@ function CommunityNotesFeedScreenInner({
           />
         </FeedFeedbackProvider>
       ) : (
-        <PostFeedLoadingPlaceholder />
+        <PostFeedSkeleton />
       )}
       {hasNew && (
         <LoadLatestBtn
@@ -214,6 +214,9 @@ function CommunityNotesFeedScreenInner({
           testID="composeFAB"
           onPress={onPressCompose}
           icon={<EditBigIcon size="lg" fill={theme.palette.white} />}
+          accessibilityRole="button"
+          accessibilityLabel={l`New post`}
+          accessibilityHint=""
         />
       )}
     </>

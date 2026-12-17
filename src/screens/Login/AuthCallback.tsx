@@ -3,6 +3,7 @@ import {ActivityIndicator, View} from 'react-native'
 import {Trans, useLingui} from '@lingui/react/macro'
 import {useNavigation} from '@react-navigation/native'
 
+import {getHomeNavigationAction} from '#/lib/routes/navigation'
 import {type NavigationProp} from '#/lib/routes/types'
 import {atoms as a, useTheme} from '#/alf'
 import {Text} from '#/components/Typography'
@@ -21,7 +22,7 @@ export function AuthCallback() {
       if (navigation.canGoBack()) {
         navigation.goBack()
       } else {
-        navigation.reset({index: 0, routes: [{name: 'Home'}]})
+        navigation.dispatch(getHomeNavigationAction())
       }
     }, 50)
     return () => clearTimeout(timer)

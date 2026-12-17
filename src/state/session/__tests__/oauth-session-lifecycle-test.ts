@@ -72,7 +72,7 @@ describe('oauthDidsToRevokeOnLogout', () => {
 
 describe('revokeOAuthSessionsForLogout', () => {
   it('calls revoke for each OAuth DID on logout', () => {
-    const revoke = jest.fn(() => Promise.resolve())
+    const revoke = jest.fn((_did: string) => Promise.resolve())
 
     revokeOAuthSessionsForLogout(
       [oauthAlice, passwordCarla, oauthBob],
@@ -87,7 +87,7 @@ describe('revokeOAuthSessionsForLogout', () => {
   })
 
   it('does not call revoke for password-only current logout', () => {
-    const revoke = jest.fn(() => Promise.resolve())
+    const revoke = jest.fn((_did: string) => Promise.resolve())
 
     revokeOAuthSessionsForLogout(
       [passwordCarla],

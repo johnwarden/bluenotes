@@ -7,6 +7,30 @@
 
 You're all set!
 
+### Web browser support
+
+The production Browserslist policy in `package.json` sets fixed minimums:
+
+| Browser | Minimum version |
+| --- | --- |
+| Chrome (desktop and Android), Edge | 97 |
+| Firefox (desktop and Android) | 104 |
+| Safari (macOS and iOS) | 15.4 |
+| Samsung Internet | 18 |
+
+Run `pnpm build-web` and then `pnpm check-web-browser-support` to check every
+Metro JavaScript chunk against these targets. The existing PR bundle-analyzer
+job runs the check after its web export, without building a second bundle.
+`es-check` reports unsupported syntax and recognized built-ins, including the
+affected chunk and browser version. It ignores `Uint8Array.fromBase64` and
+`Uint8Array.prototype.toBase64` because `@atproto/lex-data` guards those
+native fast paths and provides ponyfill fallbacks. This exception also means
+the check will not catch a future unguarded use of those two APIs.
+
+This is a static JavaScript check, not a guarantee about CSS, unrecognized Web
+APIs, or behavior at runtime. Smoke-test the minimum browser versions before
+calling them fully supported.
+
 ## iOS/Android Build
 
 ### Native Environment Setup
@@ -87,18 +111,6 @@ However, if you're a part of the Bluesky team and want to enable Sentry, fill in
 
 If you change `SENTRY_AUTH_TOKEN`, you need to do `pnpm prebuild` before running `pnpm ios` or `pnpm android` again.
 
-### Adding bitdrift
-
-Adding bitdrift is NOT required. You can keep `EXPO_PUBLIC_BITDRIFT_API_KEY=` in `.env` which will avoid initializing bitdrift during startup.
-
-However, if you're a part of the Bluesky team and want to enable bitdrift, fill in `EXPO_PUBLIC_BITDRIFT_API_KEY` in your `.env` to enable bitdrift.
-
-### Configuring Statsig (Feature Flags)
-
-Statsig is disabled by default for offline development. You can keep `EXPO_PUBLIC_STATSIG_API_ENDPOINT=` in `.env` to work completely offline.
-
-If you need to test feature flags, set `EXPO_PUBLIC_STATSIG_API_ENDPOINT=https://events.bsky.app/v2` in your `.env` to enable Statsig with the production endpoint.
-
 ### Adding and Updating Locales
 
 - `pnpm intl:build` -> you will also need to run this anytime `./src/locale/{locale}/messages.po` change
@@ -171,6 +183,7 @@ See [testing.md](./testing.md).
 
 - TextEncoder / TextDecoder
 - Array#findLast (on web)
+- Array#findLastIndex (on web)
 - setImmediate (on web)
 
 ### Sentry sourcemaps
