@@ -2,7 +2,7 @@ import {type Insets, Platform} from 'react-native'
 import {type Service} from '@atproto/lex'
 import {api} from '@bsky/sdk'
 
-import {BLUESKY_PROXY_DID, CHAT_PROXY_DID, IS_DEV} from '#/env'
+import {BLUESKY_PROXY_DID, CHAT_PROXY_DID, IS_DEV, MOD_PROXY_DID} from '#/env'
 import {type app} from '#/lexicons'
 
 export const LOCAL_DEV_SERVICE =
@@ -18,7 +18,8 @@ export const CHAT_SERVICE = 'https://api.bsky.chat'
 export const EMBED_SERVICE = 'https://embed.bsky.app'
 export const EMBED_SCRIPT = `${EMBED_SERVICE}/static/embed.js`
 export const BSKY_DOWNLOAD_URL = 'https://bsky.app/download'
-export const STARTER_PACK_MAX_SIZE = 150
+export const STARTER_PACK_DEFAULT_SIZE = 150
+export const STARTER_PACK_MAX_SIZE = 500
 export const CARD_ASPECT_RATIO = 1200 / 630
 
 // HACK
@@ -61,6 +62,7 @@ export function FEEDBACK_FORM_URL({
 
 export const MAX_DISPLAY_NAME = 64
 export const MAX_DESCRIPTION = 256
+export const MAX_PRONOUNS = 20
 
 export const MAX_GRAPHEME_LENGTH = 300
 
@@ -75,6 +77,9 @@ export const MAX_GROUP_NAME_GRAPHEME_LENGTH = 50
 export const MAX_ALT_TEXT = 2000
 
 export const MAX_REPORT_REASON_GRAPHEME_LENGTH = 2000
+
+/** Moderation inbox badges display 99+ at or above this unread count. */
+export const UNREAD_NOTIFICATION_CAP = 100
 
 export function IS_TEST_USER(handle?: string) {
   return handle && handle?.endsWith('.test')
@@ -93,6 +98,10 @@ export const STAGING_DEFAULT_FEED = (rkey: string) =>
 export const PROD_FEEDS = [
   `feedgen|${PROD_DEFAULT_FEED('whats-hot')}`,
   `feedgen|${PROD_DEFAULT_FEED('thevids')}`,
+  `feedgen|${PROD_DEFAULT_FEED('atmosphere-activity')}`,
+  `feedgen|${PROD_DEFAULT_FEED('atmosphere-articles')}`,
+  `feedgen|${PROD_DEFAULT_FEED('atmosphere-publications')}`,
+  `feedgen|${PROD_DEFAULT_FEED('atmosphere-galleries')}`,
 ]
 
 export const STAGING_FEEDS = [
@@ -123,6 +132,16 @@ export function LINK_META_PROXY(_serviceUrl: string) {
   return PROD_LINK_META_PROXY
 }
 
+export const STAGING_LINK_FAVICON_PROXY =
+  'https://cardyb.staging.bsky.dev/v1/favicon?url='
+
+export const PROD_LINK_FAVICON_PROXY = 'https://cardyb.bsky.app/v1/favicon?url='
+
+/** Serves a page's favicon as a PNG, at most 64px. */
+export function LINK_FAVICON_PROXY() {
+  return IS_DEV ? STAGING_LINK_FAVICON_PROXY : PROD_LINK_FAVICON_PROXY
+}
+
 export const STATUS_PAGE_URL = 'https://status.bsky.app/'
 
 // Hitslop constants
@@ -149,6 +168,19 @@ export const BSKY_FEED_OWNER_DIDS = [
 
 export const TRENDING_DID = 'did:plc:qrz3lhbyuxbeilrc6nekdqme'
 export const TRENDING_HANDLE = 'trending.bsky.app'
+
+/**
+ * Service DIDs of our own feed generators, mirroring the appview's
+ * `BSKY_FEEDGEN_DIDS` (bsky-infra `appview_bsky_feedgen_dids`). The appview
+ * only forwards `x-atproto-*` headers to these.
+ */
+export const BSKY_FEEDGEN_DIDS: string[] = [
+  'did:web:discover.bsky.app',
+  'did:web:recs.bsky.app',
+  'did:plc:vbhkj3ctoccyhckoktyfyrop', // staging
+  TRENDING_DID,
+  BSKY_APP_ACCOUNT_DID,
+]
 
 export const DISCOVER_FEED_URI =
   'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot'
@@ -233,7 +265,8 @@ export const PUBLIC_APPVIEW = 'https://api.bsky.app'
 export const PUBLIC_APPVIEW_DID = 'did:web:api.bsky.app'
 export const PUBLIC_STAGING_APPVIEW_DID = 'did:web:api.staging.bsky.dev'
 
-export const DEV_ENV_APPVIEW = `http://localhost:2584` // always the same
+export const DEV_ENV_APPVIEW =
+  process.env.EXPO_PUBLIC_DEV_ENV_APPVIEW_URL || 'http://localhost:2584'
 
 // temp hack for e2e - esb
 export const BLUESKY_PROXY_HEADER = {
@@ -262,16 +295,21 @@ export const CHAT_PROXY_SERVICE: Service | undefined = CHAT_PROXY_DID
   : undefined
 
 /**
- * Bluesky's own moderation service, in the `did#service_id` form a lex client's
- * per-call `service` option takes. Passing it emits `atproto-proxy: <this
- * value>` on that one request, routing a `com.atproto.moderation.*` call to
- * Bluesky's labeler.
+ * Moderation service, in the `did#service_id` form a lex client's per-call
+ * `service` option takes. Passing it emits `atproto-proxy: <this value>` on that
+ * one request. The DID defaults to Bluesky's labeler but can be overridden for
+ * local Ozone development.
  *
  * Reports and appeals aimed at a DIFFERENT labeler build their own value from
  * that labeler's creator did instead, so this is a per-call option rather than a
  * client-level one like {@link CHAT_PROXY_SERVICE}.
  */
-export const MOD_PROXY_SERVICE: Service = `${api.moderation.did}#atproto_labeler`
+export const MOD_PROXY_SERVICE: Service = `${MOD_PROXY_DID || api.moderation.did}#atproto_labeler`
+
+/** Bluesky's own moderation service, which may be overridden for local Ozone. */
+export function isBlueskyModerationService(did: string) {
+  return did === (MOD_PROXY_DID || api.moderation.did)
+}
 
 /**
  * The notification service's proxy target, in the `did#service_id` form a lex
