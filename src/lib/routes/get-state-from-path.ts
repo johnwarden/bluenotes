@@ -80,6 +80,15 @@ export function getStateFromPath(
     if (name === 'CommunityNotes') {
       return buildStateObject('CommunityNotesTab', 'CommunityNotes', params)
     }
+    if (
+      name === 'Atmosphere' ||
+      name === 'Feeds' ||
+      name === 'Lists' ||
+      name === 'Bookmarks' ||
+      name === 'Settings'
+    ) {
+      return buildStateObject(`${name}Tab`, name, params)
+    }
     /*
      * If the path is something else, like a post, profile, or even settings,
      * we need to initialize the home tab as pre-existing state otherwise the

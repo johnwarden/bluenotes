@@ -67,6 +67,8 @@ export type PostInteractionSettingsFormProps = {
   onChangeThreadgateAllowUISettings: (v: ThreadgateAllowUISetting[]) => void
 
   replySettingsDisabled?: boolean
+  /** Votes on a poll follow the reply settings, so the labels mention voting. */
+  hasPoll?: boolean
 }
 
 /**
@@ -334,13 +336,14 @@ export function PostInteractionSettingsForm({
   threadgateAllowUISettings,
   onChangeThreadgateAllowUISettings,
   replySettingsDisabled,
+  hasPoll = false,
   isDirty,
   persist,
   onChangePersist,
 }: PostInteractionSettingsFormProps) {
   const t = useTheme()
   const {_} = useLingui()
-  const playHaptic = useHaptics()
+  const haptics = useHaptics()
   const [showLists, setShowLists] = useState(false)
   const {
     data: lists,
@@ -426,11 +429,19 @@ export function PostInteractionSettingsForm({
 
         <View style={[a.gap_sm, {opacity: replySettingsDisabled ? 0.3 : 1}]}>
           <Text style={[a.text_md, a.font_medium]}>
-            <Trans>Who can reply</Trans>
+            {hasPoll ? (
+              <Trans>Who can reply and vote</Trans>
+            ) : (
+              <Trans>Who can reply</Trans>
+            )}
           </Text>
 
           <Toggle.Group
-            label={_(msg`Set who can reply to your post`)}
+            label={
+              hasPoll
+                ? _(msg`Set who can reply to and vote on your post`)
+                : _(msg`Set who can reply to your post`)
+            }
             type="radio"
             maxSelections={1}
             disabled={replySettingsDisabled}
@@ -538,7 +549,7 @@ export function PostInteractionSettingsForm({
                 accessibilityRole="togglebutton"
                 hitSlop={0}
                 onPress={() => {
-                  playHaptic('Light')
+                  haptics.tap()
                   if (IS_IOS && !showLists) {
                     LayoutAnimation.configureNext({
                       ...LayoutAnimation.Presets.linear,

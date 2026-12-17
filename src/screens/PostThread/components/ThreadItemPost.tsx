@@ -9,6 +9,7 @@ import {useOpenComposer} from '#/lib/hooks/useOpenComposer'
 import {makeProfileLink} from '#/lib/routes/links'
 import {countLines} from '#/lib/strings/helpers'
 import {
+  getShadowedPostRecord,
   POST_TOMBSTONE,
   type Shadow,
   usePostShadow,
@@ -201,7 +202,7 @@ const ThreadItemPostInner = memo(function ThreadItemPostInner({
   const {currentAccount} = useSession()
 
   const post = item.value.post
-  const record = item.value.post.record
+  const record = getShadowedPostRecord(postShadow, item.value.post.record)
   const postNumbering = item.value
   const showPostNumber = useHasThreadItemPostNumber(postNumbering)
   const moderation = item.moderation
@@ -243,17 +244,17 @@ const ThreadItemPostInner = memo(function ThreadItemPostInner({
     openComposer({
       replyTo: {
         uri: post.uri,
-        cid: post.cid,
+        cid: postShadow.cid,
         text: record.text,
         author: post.author,
-        embed: post.embed,
+        embed: postShadow.embed,
         moderation,
-        langs: post.record.langs,
+        langs: record.langs,
       },
       onPostSuccess: onPostSuccess,
       logContext: 'PostReply',
     })
-  }, [openComposer, post, record, onPostSuccess, moderation])
+  }, [openComposer, post, postShadow, record, onPostSuccess, moderation])
 
   const onPressShowMore = useCallback(() => {
     setLimitLines(false)
@@ -307,7 +308,9 @@ const ThreadItemPostInner = memo(function ThreadItemPostInner({
                 author={post.author}
                 moderation={moderation}
                 timestamp={post.indexedAt}
+                editedAt={postShadow.editedAt}
                 postHref={postHref}
+                postUri={post.uri}
                 style={[
                   a.pb_xs,
                   maybeApplyGalleryOffsetStyles('meta', {
@@ -382,6 +385,7 @@ const ThreadItemPostInner = memo(function ThreadItemPostInner({
                 onPressReply={onPressReply}
                 logContext="PostThreadItem"
                 threadgateRecord={threadgateRecord}
+                postNumbering={postNumbering}
               />
               <DebugFieldDisplay subject={post} />
             </View>
