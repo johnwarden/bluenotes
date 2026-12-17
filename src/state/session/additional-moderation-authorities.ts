@@ -3,7 +3,7 @@ import {Client} from '@atproto/lex'
 import {
   COMMUNITY_NOTES_LABELER_DID,
   getCommunityNotesLabelerDid,
-} from '#/lib/community-notes/labels'
+} from '#/lib/community-notes/labeler-did'
 import {device} from '#/storage'
 
 export const BR_LABELER = 'did:plc:ekitcvx7uwnauoqy5oest3hm' // Brazil

@@ -2,7 +2,6 @@ import {
   COMMUNITY_NOTES_LABELER_DID,
   getCurrentCommunityNotesLabelerDid,
 } from '#/lib/community-notes/labeler-did'
-import {dangerousGetPostShadow} from '#/state/cache/post-shadow'
 import {type app, type com} from '#/lexicons'
 
 export {
@@ -15,9 +14,9 @@ export {
 
 /**
  * Notes service DID used as `com.atproto.server.getServiceAuth` aud.
- * Defined with the auth pin so `lib/api` does not import this module
- * (and its post-shadow dependency). Re-exported here next to the
- * labeler DID.
+ * Defined with the auth pin so `lib/api` does not import this module.
+ * Re-exported here next to the labeler DID. Optimistic post-shadow
+ * proposed-note checks live in `optimistic-labels.ts`.
  */
 export {COMMUNITY_NOTES_FEED_GENERATOR_DID} from '#/lib/api/community-notes-auth'
 
@@ -58,13 +57,6 @@ export function hasHelpfulNotes(post: app.bsky.feed.defs.PostView): boolean {
  * Check if a post has proposed Community Notes that need rating (proposed-annotation label)
  */
 export function hasProposedNotes(post: app.bsky.feed.defs.PostView): boolean {
-  // Check shadow cache first for optimistic state
-  const shadow = dangerousGetPostShadow(post)
-  if (shadow?.hasOptimisticProposedNote) {
-    return true
-  }
-
-  // Fall back to actual labels
   return hasLabel(post, COMMUNITY_NOTES_LABELS.PROPOSED_NOTE)
 }
 

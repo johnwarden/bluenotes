@@ -4,7 +4,7 @@
 # Uses the official pnpm image. Node is auto-downloaded by pnpm using the
 # `devEngines.runtime` field in package.json (onFail: "download").
 #
-FROM ghcr.io/pnpm/pnpm:11 AS web-build
+FROM ghcr.io/pnpm/pnpm:12.16.1 AS web-build
 
 WORKDIR /app
 
@@ -17,10 +17,9 @@ ENV CI=1
 # use the pnpm version specified in package.json
 ENV pnpm_config_pm_on_fail=download
 
-# Webpack after the 1.133 rebase exceeds Node's default ~2GB heap on
-# Fly/Depot builders. GHA ubuntu-latest can build-web; Docker cannot.
-# Matches the PR-test NODE_OPTIONS pattern at a higher cap for webpack.
-ENV NODE_OPTIONS=--max-old-space-size=8192
+# Metro's web export needs far more heap than Node's default (~1GB in the
+# container), which crashes the bundle step with a V8 OOM.
+ENV NODE_OPTIONS="--max-old-space-size=8192"
 
 # The latest git hash of the preview branch on render.com
 # https://render.com/docs/docker-secrets#environment-variables-in-docker-builds
@@ -60,7 +59,7 @@ RUN pnpm intl:build 2>&1 | tee i18n.log && \
   if grep -q "invalid syntax" "i18n.log"; then echo "\n\nFound compilation errors!\n\n" && exit 1; else echo "\n\nNo compile errors!\n\n"; fi
 
 RUN SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN \
-    SENTRY_RELEASE=$EXPO_PUBLIC_RELEASE_VERSION \
+    SENTRY_RELEASE="xyz.blueskyweb.app@${EXPO_PUBLIC_RELEASE_VERSION:-unset}" \
     SENTRY_DIST=$EXPO_PUBLIC_BUNDLE_IDENTIFIER \
     pnpm build-web
 
@@ -72,7 +71,7 @@ RUN SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN \
 # copying the bskyweb/ tree from stage 1 is enough for go:embed to find
 # everything.
 #
-FROM golang:1.26-bookworm AS go-build
+FROM golang:1.26.10-bookworm AS go-build
 
 WORKDIR /usr/src/social-app
 
