@@ -2,7 +2,8 @@
 import {View} from 'react-native'
 import {Trans, useLingui} from '@lingui/react/macro'
 
-import {hasHelpfulNotes, hasProposedNotes} from '#/lib/community-notes/labels'
+import {hasHelpfulNotes} from '#/lib/community-notes/labels'
+import {hasProposedNotes} from '#/lib/community-notes/optimistic-labels'
 import {atoms as a, useTheme} from '#/alf'
 import {ArrowRight_Stroke2_Corner0_Rounded as ArrowRightIcon} from '#/components/icons/Arrow'
 import {CommunityNotes as CommunityIcon} from '#/components/icons/CommunityNotes'

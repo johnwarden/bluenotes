@@ -7,32 +7,35 @@ set -o nounset
 echo "🔄 Starting release preparation..."
 
 # Bluesky tag/ref tooling rebases onto for a release assemble.
-# Not floating upstream/main. Override: BLUESKY_RELEASE_TAG=1.134.0 ./prepare-release-interactive.sh
-# or: ./prepare-release-interactive.sh 1.134.0
-BLUESKY_RELEASE_TAG="${1:-${BLUESKY_RELEASE_TAG:-1.133.0}}"
+# Not floating upstream/main. Override: BLUESKY_RELEASE_TAG=1.140.0 ./prepare-release-interactive.sh
+# or: ./prepare-release-interactive.sh 1.140.0
+BLUESKY_RELEASE_TAG="${1:-${BLUESKY_RELEASE_TAG:-1.140.0}}"
 
 # Fetch latest changes
 echo "📥 Fetching latest changes..."
 git fetch --all
 
-# Rebase tooling onto the pinned Bluesky release tag
+# Rebase tooling onto the pinned Bluesky release tag.
+# Do not force-push tooling / community-notes-feature / bluenotes-rebrand / release.
+# Land rewritten tips via cursor/* PRs:
+#   git commit-tree HEAD^{tree} -p origin/<target>
+# then squash. Force-push of cursor/* is fine.
 git co tooling
 echo "🔀 Rebasing tooling against $BLUESKY_RELEASE_TAG..."
 git rebase $BLUESKY_RELEASE_TAG
-git push --force
-
+echo "⚠️  Not force-pushing tooling. Push a cursor/* branch, git commit-tree HEAD^{tree} -p origin/tooling, squash-land."
 
 # Rebase community-notes-feature against tooling
 git co community-notes-feature
 echo "🔀 Rebasing community-notes-feature against tooling..."
 git rebase tooling
-git push --force
+echo "⚠️  Not force-pushing community-notes-feature. Push a cursor/* branch, git commit-tree HEAD^{tree} -p origin/community-notes-feature, squash-land."
 
 # Rebase bluenotes-rebrand against tooling
 git co bluenotes-rebrand
 echo "🔀 Rebasing bluenotes-rebrand against tooling..."
 git rebase tooling
-git push --force
+echo "⚠️  Not force-pushing bluenotes-rebrand. Push a cursor/* branch, git commit-tree HEAD^{tree} -p origin/bluenotes-rebrand, squash-land."
 
 # Test merge FIRST before version bumping
 echo ""
@@ -118,11 +121,11 @@ if [[ -n "$bump_type" ]]; then
   
   # Store the commit hash for cherry-picking
   version_commit=$(git rev-parse HEAD)
-  
-  # Push to bluenotes-rebrand
-  git push
-  
-  echo "🍒 Cherry-picking version bump to release branch..."
+
+  echo "⚠️  Not pushing bluenotes-rebrand (rebase is not a fast-forward)."
+  echo "    Push a cursor/* branch, git commit-tree HEAD^{tree} -p origin/bluenotes-rebrand, squash-land."
+
+  echo "🍒 Version bump stays local; release reset below picks it up from bluenotes-rebrand."
 fi
 
 # Prepare release branch
@@ -131,11 +134,12 @@ echo "🔄 Resetting release to bluenotes-rebrand..."
 git reset bluenotes-rebrand --hard
 echo "🔀 Merging community-notes-feature into release..."
 git merge community-notes-feature -m "Merged branch community-notes-feature into release"
-echo "🚀 Force pushing to release..."
-git push --force
+echo "⚠️  Not force-pushing release from this script."
+echo "    git commit-tree HEAD^{tree} -p origin/release"
+echo "    Force-push a cursor/* branch and squash-land onto release, then deploy."
 
 echo ""
-echo "✨ Release preparation complete!"
-echo "🔗 GitHub Actions will now deploy automatically"
-echo "👀 Watch the deployment: https://github.com/$(git remote get-url origin | sed 's/.*github.com[:/]\(.*\)\.git/\1/')/actions"
+echo "✨ Release preparation complete (local assemble only)!"
+echo "Land via cursor/* + git commit-tree HEAD^{tree} -p origin/<target> + squash. Do not force-push tooling, community-notes-feature, bluenotes-rebrand, or release."
+echo "🔗 After squash-land to release, GitHub Actions deploys: https://github.com/$(git remote get-url origin | sed 's/.*github.com[:/]\(.*\)\.git/\1/')/actions"
 

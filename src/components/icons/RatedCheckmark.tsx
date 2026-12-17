@@ -6,7 +6,7 @@ import {type Props, useCommonSVGProps} from '#/components/icons/common'
 
 export const RatedCheckmark = forwardRef<Svg, Props>(
   function RatedCheckmarkImpl(props, ref) {
-    const {size, style, ...rest} = useCommonSVGProps(props)
+    const {width, height, style, ...rest} = useCommonSVGProps(props)
     const t = useTheme()
 
     return (
@@ -14,8 +14,8 @@ export const RatedCheckmark = forwardRef<Svg, Props>(
         {...rest}
         ref={ref}
         viewBox="0 0 24 24"
-        width={size}
-        height={size}
+        width={width}
+        height={height}
         style={[style]}>
         <Path
           d="M12 1.75C6.34 1.75 1.75 6.34 1.75 12S6.34 22.25 12 22.25 22.25 17.66 22.25 12 17.66 1.75 12 1.75z"

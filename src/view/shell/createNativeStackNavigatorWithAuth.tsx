@@ -207,7 +207,10 @@ function NativeStackNavigator({
             <DesktopLeftNav routeName={activeRoute.name} />
           )}
           {!isMobile && activeRoute.name !== 'CommunityNotes' && (
-            <DesktopRightNav routeName={activeRoute.name} />
+            <DesktopRightNav
+              routeName={activeRoute.name}
+              routeParams={activeRoute.params}
+            />
           )}
         </>
       )}

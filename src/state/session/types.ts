@@ -52,7 +52,8 @@ export type SessionApiContext = {
   /**
    * Calls `getSession` and patches the email fields of the current account.
    * Unlike `resumeSession`, this does not rotate tokens or rebuild the session,
-   * so it produces no session-change side effects.
+   * so it produces no session-change side effects. OAuth sessions swallow
+   * getSession failures so a DPoP 401 cannot log the user out.
    */
   partialRefreshSession: () => Promise<void>
   /**

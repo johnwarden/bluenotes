@@ -27,7 +27,7 @@ SOCIAL_CARDS: ../bskyweb/static/social-card-default.png ../bskyweb/static/social
 
 # Update all source files with new logo
 .PHONY: LOGO_COMPONENTS
-LOGO_COMPONENTS: ../src/view/icons/Logo.tsx ../src/view/icons/Logomark.tsx ../src/view/icons/Logotype.tsx ../src/Splash.tsx ../web/index.html ../bskyweb/templates/base.html
+LOGO_COMPONENTS: ../src/view/icons/Logo.tsx ../src/view/icons/Logomark.tsx ../src/view/icons/Logotype.tsx ../src/Splash.tsx ../public/index.html ../bskyweb/templates/base.html
 
 
 tmp/logo_black_unflattened.svg: logo_master.png
@@ -224,13 +224,13 @@ icons/logomark.svg: templates/logomark-template.svg logo.svg
 	magick -background none $< -resize 320x286  $@
 
 # Update web splash screens with new logo
-../web/index.html: logo.svg
+../public/index.html: logo.svg
 	PATH_DATA=$$(grep -o 'd="[^"]*"' logo.svg | sed 's/d="//;s/"//'); \
 	VIEWBOX=$$(grep -o 'viewBox="[^"]*"' logo.svg | sed 's/viewBox="//;s/"//'); \
 	sed -i \
 		-e '/<!-- Bluesky SVG -->/,/<\/svg>/ s/viewBox="[^"]*"/viewBox="'"$$VIEWBOX"'"/' \
 		-e '/<!-- Bluesky SVG -->/,/<\/svg>/ s/d="[^"]*"/d="'"$$PATH_DATA"'"/' \
-		../web/index.html
+		../public/index.html
 
 ../bskyweb/templates/base.html: logo.svg
 	PATH_DATA=$$(grep -o 'd="[^"]*"' logo.svg | sed 's/d="//;s/"//'); \

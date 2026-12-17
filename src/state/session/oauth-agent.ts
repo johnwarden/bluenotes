@@ -10,7 +10,13 @@ import {BSKY_SERVICE, PUBLIC_BSKY_SERVICE} from '#/lib/constants'
 import {logger} from '#/logger'
 import {prefetchAgeAssuranceServerData} from '#/ageAssurance/data'
 import {features} from '#/analytics'
-import {buildAppviewClient, buildChatClient, buildPdsClient} from './clients'
+import {
+  buildAppviewClient,
+  buildChatClient,
+  buildFirstPartyProxyClient,
+  buildPdsClient,
+  buildThirdPartyProxyClient,
+} from './clients'
 import {addSessionErrorLog} from './logging'
 import {configureModerationForAccount} from './moderation'
 import {
@@ -29,6 +35,32 @@ import {type SessionAccount} from './types'
 /** True for `getProfile`, not `getProfiles`. */
 export function isOauthAppViewGetProfilePath(pathname: string): boolean {
   return /app\.bsky\.actor\.getProfile(?:\?|$|\/|&)/.test(pathname)
+}
+
+/** True for `getSession`, including absolute PDS URLs. */
+export function isOauthGetSessionPath(pathname: string): boolean {
+  return /com\.atproto\.server\.getSession(?:\?|$|\/|&)/.test(pathname)
+}
+
+function requestPathname(input: RequestInfo | URL): string {
+  if (typeof input === 'string') {
+    return input
+  }
+  if (input instanceof URL) {
+    return `${input.pathname}${input.search}`
+  }
+  return input.url
+}
+
+/**
+ * Runtime shape of `OAuthSession.dpopFetch`. The field is protected on the
+ * class, so callers pass the session as `object`.
+ */
+type OauthDpopFetchSession = {
+  dpopFetch?: (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => Promise<Response>
 }
 
 export function publicAppViewGetProfileUrl(did: string): string {
@@ -69,6 +101,46 @@ export function protectOauthSessionFromAppViewGetProfile(session: {
   }
 }
 
+/**
+ * A getSession 401 with `error="invalid_token"` would make
+ * `OAuthSession.fetchHandler` `delStored` the IndexedDB session. Bluesky's
+ * PDS now implements getSession for OAuth (DPoP locally, then service-auth
+ * to the entryway), but a 401 still must not log the user out. Strip the
+ * header so the caller sees a failed request and leaves email fields unset.
+ */
+export function protectOauthSessionFromGetSessionInvalidToken(
+  session: object,
+): void {
+  const target = session as OauthDpopFetchSession
+  const inner = target.dpopFetch
+  if (typeof inner !== 'function') {
+    return
+  }
+  target.dpopFetch = async (input, init) => {
+    const response = await inner(input, init)
+    if (
+      response.status !== 401 ||
+      !isOauthGetSessionPath(requestPathname(input))
+    ) {
+      return response
+    }
+    const wwwAuth = response.headers.get('WWW-Authenticate')
+    if (!wwwAuth?.includes('error="invalid_token"')) {
+      return response
+    }
+    logger.warn(
+      `oauth: getSession 401 invalid_token; not deleting the OAuth session`,
+    )
+    const headers = new Headers(response.headers)
+    headers.delete('WWW-Authenticate')
+    return new Response(await response.arrayBuffer(), {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    })
+  }
+}
+
 export async function resolveHandleViaPublicAppView(
   did: string,
 ): Promise<string | undefined> {
@@ -106,16 +178,23 @@ export async function oauthSessionToAccount(
   if (!did) {
     throw new Error('OAuth session has no DID')
   }
-  // Never PDS getSession or DPoP getProfile here — see createOauthSessionBundle.
+  /*
+   * Handle still comes from public AppView getProfile. Email fields come from
+   * PDS getSession when `transition:email` is granted. Callers that have a
+   * live OAuthSession must wrap it with
+   * `protectOauthSessionFromGetSessionInvalidToken` first so a 401 cannot
+   * `delStored` the session.
+   */
   const handle = await resolveOauthHandle(did)
   const service = session.serverMetadata.issuer || BSKY_SERVICE
+  const emailFields = await readOauthSessionEmail(session)
   return {
     service,
     did: did,
     handle,
-    email: undefined,
-    emailConfirmed: undefined,
-    emailAuthFactor: undefined,
+    email: emailFields.email,
+    emailConfirmed: emailFields.emailConfirmed,
+    emailAuthFactor: emailFields.emailAuthFactor,
     active: true,
     status: undefined,
     pdsUrl: tokenInfo.aud,
@@ -124,22 +203,46 @@ export async function oauthSessionToAccount(
   }
 }
 
-/**
- * Back-compat name used by restore tests. The 1.133 port does not need an
- * Agent; token claims + public AppView getProfile are enough.
- */
-export async function oauthAgentToSessionAccount(
-  _agent: unknown,
-  session: OAuthSession,
-): Promise<SessionAccount> {
-  return oauthSessionToAccount(session)
-}
-
-export async function oauthAgentToSessionAccountOrThrow(
-  _agent: unknown,
-  session: OAuthSession,
-): Promise<SessionAccount> {
-  return oauthSessionToAccount(session)
+async function readOauthSessionEmail(session: OAuthSession): Promise<{
+  email?: string
+  emailConfirmed?: boolean
+  emailAuthFactor?: boolean
+}> {
+  if (typeof session.fetchHandler !== 'function') {
+    return {}
+  }
+  try {
+    const res = await session.fetchHandler(
+      '/xrpc/com.atproto.server.getSession',
+      {
+        method: 'GET',
+        headers: {accept: 'application/json'},
+      },
+    )
+    if (!res.ok) {
+      logger.warn(`oauth: getSession skipped`, {status: res.status})
+      return {}
+    }
+    const json = (await res.json()) as {
+      email?: unknown
+      emailConfirmed?: unknown
+      emailAuthFactor?: unknown
+    }
+    return {
+      email: typeof json.email === 'string' ? json.email : undefined,
+      emailConfirmed:
+        typeof json.emailConfirmed === 'boolean'
+          ? json.emailConfirmed
+          : undefined,
+      emailAuthFactor:
+        typeof json.emailAuthFactor === 'boolean'
+          ? json.emailAuthFactor
+          : undefined,
+    }
+  } catch (error) {
+    logger.warn(`oauth: getSession skipped`, {message: error})
+    return {}
+  }
 }
 
 function accountToSessionData(account: SessionAccount): SessionData {
@@ -171,16 +274,18 @@ function oauthAgentFromSession(session: OAuthSession): Agent {
 /**
  * Build a 1.133 {@link SessionBundle} over an OAuth DPoP session.
  *
- * Do not call PDS getSession *or* DPoP getProfile. Bluesky PDS returns 401
- * for DPoP tokens; `OAuthSession.fetchHandler` treats
- * `WWW-Authenticate: DPoP error="invalid_token"` as a dead token and
- * `delStored`s the IndexedDB session (loginEstablished then silent-anonymous).
+ * Do not send AppView `getProfile` over DPoP: a 401 `invalid_token` deletes
+ * the IndexedDB session. PDS `getSession` is allowed after
+ * {@link protectOauthSessionFromGetSessionInvalidToken} so email confirmation
+ * can be read when `transition:email` is granted, without logging the user
+ * out if the PDS still rejects the token.
  */
 export async function createOauthSessionBundle(
   session: OAuthSession,
   onSessionChange: OnSessionChange,
 ): Promise<{account: SessionAccount; bundle: SessionBundle}> {
   protectOauthSessionFromAppViewGetProfile(session)
+  protectOauthSessionFromGetSessionInvalidToken(session)
   const account = await oauthSessionToAccount(session)
   const agent = oauthAgentFromSession(session)
   const snapshot = accountToSessionData(account)
@@ -219,6 +324,8 @@ export async function createOauthSessionBundle(
     appviewClient: buildAppviewClient(agent),
     pdsClient: buildPdsClient(agent),
     chatClient: buildChatClient(agent),
+    firstPartyProxyClient: buildFirstPartyProxyClient(agent),
+    thirdPartyProxyClient: buildThirdPartyProxyClient(agent),
     get service() {
       return new URL(account.service)
     },

@@ -88,6 +88,12 @@ export const CHAT_PROXY_DID: DidString | undefined = process.env
   .EXPO_PUBLIC_CHAT_PROXY_DID as DidString | undefined
 
 /**
+ * The DID of the moderation service to proxy requests to.
+ */
+export const MOD_PROXY_DID: DidString | undefined =
+  process.env.EXPO_PUBLIC_MOD_PROXY_DID
+
+/**
  * AT Protocol OAuth. `1`/`true` forces the OAuth sign-in UI. `0`/`false`
  * forces password login. Unset keeps OAuth as the default on web.
  * Not a secret. See docs/oauth.md.
@@ -118,10 +124,14 @@ export const GROWTHBOOK_CLIENT_KEY: string =
 export const SENTRY_DSN: string | undefined = process.env.EXPO_PUBLIC_SENTRY_DSN
 
 /**
- * Bitdrift API key. If undefined, Bitdrift should be disabled.
+ * Sentry release name. Sentry only compares releases by version when they're
+ * named `package@version` - a bare version gets ordered by when its release
+ * record was created, which makes "resolved in release" regress on events
+ * from older builds. The package matches the native SDK's default release
+ * name. Source map uploads must use the same name, see `SENTRY_RELEASE` in
+ * the CI workflows, `Dockerfile` and `scripts/post-web-build.js`.
  */
-export const BITDRIFT_API_KEY: string | undefined =
-  process.env.EXPO_PUBLIC_BITDRIFT_API_KEY
+export const SENTRY_RELEASE = `xyz.blueskyweb.app@${RELEASE_VERSION}`
 
 /**
  * GCP project ID which is required for native device attestation. On web, this

@@ -632,11 +632,12 @@ describe('exchangeOrRestoreOauthSession', () => {
     const libraryInit = jest.fn(() =>
       Promise.reject(new Error('init() must not run on a callback load')),
     )
-    const libraryInitCallback = jest.fn(() =>
-      Promise.resolve({
-        session,
-        state: 's',
-      }),
+    const libraryInitCallback = jest.fn(
+      (_params: URLSearchParams, _redirectUri: string) =>
+        Promise.resolve({
+          session,
+          state: 's',
+        }),
     )
 
     const result = await exchangeOrRestoreOauthSession({
