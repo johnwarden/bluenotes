@@ -1,5 +1,5 @@
 /*
- * Animate the static HTML splash (`#splash` in `web/index.html` and
+ * Animate the static HTML splash (`#splash` in `public/index.html` and
  * `bskyweb/templates/base.html`) in place. Do not remount a second mark —
  * replacing the HTML Blue Notes logo with an inlined Bluesky butterfly is
  * what caused the mid-animation flip (#69).

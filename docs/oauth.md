@@ -195,7 +195,7 @@ These steps are outside the agent. No paid accounts are required.
 
 1. **Serve client metadata at the `client_id` URL** with
    `Content-Type: application/json`.
-   - Webpack / Expo web: `web/oauth-client-metadata.json` is copied to
+   - Expo web (Metro): `public/oauth-client-metadata.json` is copied to
      `/oauth-client-metadata.json`.
    - `bskyweb`: `GET /oauth-client-metadata.json` is wired in
      `bskyweb/cmd/bskyweb/server.go` from `bskyweb/static/`.

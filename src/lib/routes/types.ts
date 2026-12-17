@@ -1,10 +1,18 @@
-import {type NavigationState, type PartialState} from '@react-navigation/native'
-import {type NativeStackNavigationProp} from '@react-navigation/native-stack'
+import {
+  type NavigationState,
+  type NavigatorScreenParams,
+  type PartialState,
+} from '@react-navigation/native'
 
 import {type SearchFilters} from '#/screens/Search/searchParams'
 import {type VideoFeedSourceContext} from '#/screens/VideoFeed/types'
 
 export type {NativeStackScreenProps} from '@react-navigation/native-stack'
+export type {
+  NavigationProp,
+  RootNavigationProp,
+  RootNavigatorParams,
+} from '#/lib/routes/navigation'
 
 /**
  * The advanced-search filter params are owned by searchParams.ts (the param
@@ -19,21 +27,29 @@ export type SearchParams = {
   tab?: 'user' | 'profile' | 'feed' | 'latest'
 } & SearchFilterParams
 
+export type ModerationInboxTab = 'reports' | 'account'
+
 export type CommonNavigatorParams = {
   NotFound: undefined
+  Atmosphere: undefined
+  AtmosphereActivityList: {uris: string}
   Lists: undefined
   Moderation: undefined
-  ModerationInbox: undefined
+  ModerationInbox: {
+    tab?: ModerationInboxTab
+    /** Open the account status dialog once. */
+    status?: 'open'
+  }
   ModerationInboxSettings: undefined
-  ModerationInboxReportDetails: undefined
-  ModerationInboxSubjectDetails: undefined
+  ModerationInboxReportDetails: {moderationService: string; id: string}
+  ModerationInboxNoticeDetails: {moderationService: string; subject: string}
   ModerationModlists: undefined
   ModerationMutedAccounts: undefined
   ModerationBlockedAccounts: undefined
   ModerationInteractionSettings: undefined
   ModerationVerificationSettings: undefined
   Settings: undefined
-  Profile: {name: string; hideBackButton?: boolean}
+  Profile: {name: string; hideBackButton?: boolean; tab?: string}
   ProfileFollowers: {name: string}
   ProfileFollows: {name: string}
   ProfileKnownFollowers: {name: string}
@@ -43,6 +59,19 @@ export type CommonNavigatorParams = {
   PostLikedBy: {name: string; rkey: string}
   PostRepostedBy: {name: string; rkey: string}
   PostQuotes: {name: string; rkey: string}
+  /**
+   * Native only. `story` ends in Instagram Stories; `image` shares or saves
+   * the picture itself.
+   */
+  PostImage: {
+    name: string
+    rkey: string
+    mode?: 'story' | 'image'
+    /** The post's place in its author's thread, drawn as "3/5". */
+    opThreadPostIndex?: number
+    opThreadPostCount?: number
+  }
+  PostEditHistory: {name: string; rkey: string}
   CustomFeed: {
     name: string
     rkey: string
@@ -50,7 +79,7 @@ export type CommonNavigatorParams = {
   }
   CustomFeedLikedBy: {name: string; rkey: string}
   ProfileLabelerLikedBy: {name: string}
-  Debug: undefined
+  Debug: {story?: string} | undefined
   DebugMod: undefined
   SharedPreferencesTester: undefined
   Log: undefined
@@ -87,7 +116,19 @@ export type CommonNavigatorParams = {
   Search: SearchParams
   Hashtag: {tag: string; author?: string}
   Topic: {topic: string}
-  MessagesConversation: {conversation: string; embed?: string; accept?: true}
+  MessagesConversation: {
+    conversation: string
+    /** A post URI to stage as a quoted-post embed. */
+    embed?: string
+    /** How the share menu picked this chat for `embed`, for metrics. */
+    embedSource?: 'recentChat' | 'chatSearch'
+    /**
+     * Text to stage in the message composer, e.g. a shared external URL. It's
+     * consumed once and never sent automatically.
+     */
+    text?: string
+    accept?: true
+  }
   MessagesConversationSettings: {conversation: string}
   MessagesJoinRequests: {conversation: string}
   MessagesSettings: undefined
@@ -109,12 +150,18 @@ export type CommonNavigatorParams = {
   FindContactsFlow: undefined
 }
 
-export type BottomTabNavigatorParams = CommonNavigatorParams & {
-  HomeTab: undefined
-  SearchTab: undefined
-  NotificationsTab: undefined
-  MyProfileTab: undefined
-  MessagesTab: undefined
+export type BottomTabNavigatorParams = {
+  HomeTab: NavigatorScreenParams<HomeTabNavigatorParams> | undefined
+  SearchTab: NavigatorScreenParams<SearchTabNavigatorParams> | undefined
+  NotificationsTab:
+    NavigatorScreenParams<NotificationsTabNavigatorParams> | undefined
+  MyProfileTab: NavigatorScreenParams<MyProfileTabNavigatorParams> | undefined
+  MessagesTab: NavigatorScreenParams<MessagesTabNavigatorParams> | undefined
+  AtmosphereTab: NavigatorScreenParams<CommonNavigatorParams> | undefined
+  FeedsTab: NavigatorScreenParams<CommonNavigatorParams> | undefined
+  ListsTab: NavigatorScreenParams<CommonNavigatorParams> | undefined
+  BookmarksTab: NavigatorScreenParams<CommonNavigatorParams> | undefined
+  SettingsTab: NavigatorScreenParams<CommonNavigatorParams> | undefined
 }
 
 export type HomeTabNavigatorParams = CommonNavigatorParams & {
@@ -134,11 +181,13 @@ export type MyProfileTabNavigatorParams = CommonNavigatorParams & {
 }
 
 export type MessagesTabNavigatorParams = CommonNavigatorParams & {
-  Messages: {
-    pushToConversation?: string
-    pushToNewGroupChat?: boolean
-    animation?: 'push' | 'pop'
-  }
+  Messages:
+    | {
+        pushToConversation?: string
+        pushToNewGroupChat?: boolean
+        animation?: 'push' | 'pop'
+      }
+    | undefined
 }
 
 export type FlatNavigatorParams = CommonNavigatorParams & {
@@ -146,35 +195,16 @@ export type FlatNavigatorParams = CommonNavigatorParams & {
   Search: SearchParams
   Feeds: undefined
   Notifications: undefined
-  Messages: {
-    pushToConversation?: string
-    pushToNewGroupChat?: boolean
-    animation?: 'push' | 'pop'
-  }
+  Messages: MessagesTabNavigatorParams['Messages']
 }
 
-export type AllNavigatorParams = CommonNavigatorParams & {
-  HomeTab: undefined
-  Home: undefined
-  SearchTab: undefined
-  Search: SearchParams
-  Feeds: undefined
-  NotificationsTab: undefined
-  Notifications: undefined
-  MyProfileTab: undefined
-  MessagesTab: undefined
-  Messages: {
-    pushToConversation?: string
-    pushToNewGroupChat?: boolean
-    animation?: 'push' | 'pop'
+/** A checked leaf destination for navigation from outside a screen stack. */
+export type CommonNavigationDestination = {
+  [Name in keyof CommonNavigatorParams]: {
+    name: Name
+    params: CommonNavigatorParams[Name]
   }
-}
-
-// NOTE
-// this isn't strictly correct but it should be close enough
-// a TS wizard might be able to get this 100%
-// -prf
-export type NavigationProp = NativeStackNavigationProp<AllNavigatorParams>
+}[keyof CommonNavigatorParams]
 
 export type State =
   NavigationState | Omit<PartialState<NavigationState>, 'stale'>
@@ -183,5 +213,5 @@ export type RouteParams = Record<string, string>
 export type MatchResult = {params: RouteParams}
 export type Route = {
   match: (path: string) => MatchResult | undefined
-  build: (params?: Record<string, any>) => string
+  build: (params?: Record<string, unknown>) => string
 }

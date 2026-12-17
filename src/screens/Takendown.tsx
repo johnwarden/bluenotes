@@ -13,7 +13,11 @@ import {
   MOD_PROXY_SERVICE,
 } from '#/lib/constants'
 import {cleanError} from '#/lib/strings/errors'
-import {useAppviewClient, useSession, useSessionApi} from '#/state/session'
+import {
+  useFirstPartyProxyClient,
+  useSession,
+  useSessionApi,
+} from '#/state/session'
 import {CharProgress} from '#/view/com/composer/char-progress/CharProgress'
 import {Logo} from '#/view/icons/Logo'
 import {atoms as a, useBreakpoints, useTheme} from '#/alf'
@@ -23,7 +27,8 @@ import {SimpleInlineLinkText} from '#/components/Link'
 import {Loader} from '#/components/Loader'
 import {P, Text} from '#/components/Typography'
 import {IS_WEB} from '#/env'
-import {com, tools} from '#/lexicons'
+import {tools} from '#/lexicons'
+import {navigate} from '#/Navigation'
 
 const COL_WIDTH = 400
 
@@ -34,7 +39,7 @@ export function Takendown() {
   const {gtMobile} = useBreakpoints()
   const {currentAccount} = useSession()
   const {logoutCurrentAccount} = useSessionApi()
-  const client = useAppviewClient()
+  const client = useFirstPartyProxyClient()
   const [isAppealling, setIsAppealling] = useState(false)
   const [reason, setReason] = useState('')
 
@@ -51,9 +56,11 @@ export function Takendown() {
     mutationFn: async (appealText: string) => {
       if (!currentAccount) throw new Error('No session')
       await client.call(
-        com.atproto.moderation.createReport,
+        tools.ozone.inbox.appealActionedSubject,
         {
-          reasonType: tools.ozone.report.defs.reasonAppeal.value,
+          action: {
+            $type: 'tools.ozone.inbox.appealActionedSubject#takedownRef',
+          },
           subject: {
             $type: 'com.atproto.admin.defs#repoRef',
             did: currentAccount.did,
@@ -162,7 +169,7 @@ export function Takendown() {
                       }>
                       <TextField.Input
                         label={_(msg`Reason for appeal`)}
-                        defaultValue={reason}
+                        value={reason}
                         onChangeText={setReason}
                         placeholder={_(msg`Why are you appealing?`)}
                         multiline
@@ -218,6 +225,26 @@ export function Takendown() {
                   decision if you believe it was made in error.
                 </Trans>
               </P>
+            )}
+
+            {!isAppealling && (
+              <View style={[a.mt_lg]}>
+                <Button
+                  variant="ghost"
+                  color="secondary"
+                  size="large"
+                  label={_(msg`View your moderation inbox`)}
+                  onPress={() =>
+                    void navigate({
+                      name: 'ModerationInbox',
+                      params: {tab: 'account'},
+                    })
+                  }>
+                  <ButtonText>
+                    <Trans>View your moderation inbox</Trans>
+                  </ButtonText>
+                </Button>
+              </View>
             )}
 
             {webLayout && (

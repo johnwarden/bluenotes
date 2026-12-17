@@ -104,9 +104,13 @@ stats.json
 /android/
 /ios/
 
+# Native symbols, built from assets/icons at prebuild
+/assets/nano-icons/symbols/
+
 # environment variables
 .env
 .env.*
+!/.env.e2e
 
 # Firebase (Android) Google services
 google-services.json
@@ -154,3 +158,5 @@ docs/superpowers/
 
 # pnpm
 .pnpm-store/
+
+.argent

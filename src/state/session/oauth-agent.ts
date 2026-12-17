@@ -10,7 +10,13 @@ import {BSKY_SERVICE, PUBLIC_BSKY_SERVICE} from '#/lib/constants'
 import {logger} from '#/logger'
 import {prefetchAgeAssuranceServerData} from '#/ageAssurance/data'
 import {features} from '#/analytics'
-import {buildAppviewClient, buildChatClient, buildPdsClient} from './clients'
+import {
+  buildAppviewClient,
+  buildChatClient,
+  buildFirstPartyProxyClient,
+  buildPdsClient,
+  buildThirdPartyProxyClient,
+} from './clients'
 import {addSessionErrorLog} from './logging'
 import {configureModerationForAccount} from './moderation'
 import {
@@ -239,24 +245,6 @@ async function readOauthSessionEmail(session: OAuthSession): Promise<{
   }
 }
 
-/**
- * Back-compat name used by restore tests. The 1.133 port does not need an
- * Agent; token claims + public AppView getProfile are enough.
- */
-export async function oauthAgentToSessionAccount(
-  _agent: unknown,
-  session: OAuthSession,
-): Promise<SessionAccount> {
-  return oauthSessionToAccount(session)
-}
-
-export async function oauthAgentToSessionAccountOrThrow(
-  _agent: unknown,
-  session: OAuthSession,
-): Promise<SessionAccount> {
-  return oauthSessionToAccount(session)
-}
-
 function accountToSessionData(account: SessionAccount): SessionData {
   return {
     accessJwt: account.accessJwt ?? '',
@@ -336,6 +324,8 @@ export async function createOauthSessionBundle(
     appviewClient: buildAppviewClient(agent),
     pdsClient: buildPdsClient(agent),
     chatClient: buildChatClient(agent),
+    firstPartyProxyClient: buildFirstPartyProxyClient(agent),
+    thirdPartyProxyClient: buildThirdPartyProxyClient(agent),
     get service() {
       return new URL(account.service)
     },

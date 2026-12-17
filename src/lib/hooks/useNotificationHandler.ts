@@ -2,22 +2,35 @@ import {useEffect} from 'react'
 import * as Notifications from 'expo-notifications'
 import {AtUri} from '@atproto/syntax'
 import {useLingui} from '@lingui/react/macro'
-import {CommonActions, useNavigation} from '@react-navigation/native'
+import {
+  CommonActions,
+  type NavigationState,
+  useNavigation,
+} from '@react-navigation/native'
 import {useQueryClient} from '@tanstack/react-query'
 
 import {useAccountSwitcher} from '#/lib/hooks/useAccountSwitcher'
+import {
+  moderationPushDestination,
+  type ModerationPushPayload,
+  parseModerationPush,
+} from '#/lib/notifications/moderation'
 import {logger as notyLogger} from '#/lib/notifications/util'
+import {getMessagesNavigationAction} from '#/lib/routes/navigation'
 import {type NavigationProp} from '#/lib/routes/types'
+import {emitPushNotificationOpened} from '#/state/events'
 import {useCurrentConvoId} from '#/state/messages/current-convo-id'
-import {RQKEY as RQKEY_NOTIFS} from '#/state/queries/notifications/feed'
-import {invalidateCachedUnreadPage} from '#/state/queries/notifications/unread'
-import {truncateAndInvalidate} from '#/state/queries/util'
 import {useSession} from '#/state/session'
 import {useLoggedOutViewControls} from '#/state/shell/logged-out'
 import {useCloseAllActiveElements} from '#/state/util'
 import {useAnalytics} from '#/analytics'
 import {IS_ANDROID, IS_IOS} from '#/env'
-import {resetToTab} from '#/Navigation'
+import {
+  isNavigationReady,
+  navigate,
+  navigateToPath,
+  resetToTab,
+} from '#/Navigation'
 import {router} from '#/routes'
 
 export type NotificationReason =
@@ -38,6 +51,7 @@ export type NotificationReason =
   | 'verified'
   | 'unverified'
   | 'subscribed-post'
+  | 'moderation-inbox'
 
 type ChatNotificationReason = Extract<NotificationReason, `chat-${string}`>
 
@@ -49,11 +63,15 @@ type ChatNotificationReason = Extract<NotificationReason, `chat-${string}`>
 export type NotificationPayload =
   | undefined
   | {
-      reason: Exclude<NotificationReason, ChatNotificationReason>
+      reason: Exclude<
+        NotificationReason,
+        ChatNotificationReason | 'moderation-inbox'
+      >
       uri: string
       subject: string
       recipientDid: string
     }
+  | ModerationPushPayload
   | {
       reason: 'chat-message'
       convoId: string
@@ -86,6 +104,12 @@ export function isChatNotificationPayload(
   return payload.reason.startsWith('chat-')
 }
 
+export function isModerationNotificationPayload(
+  payload: NonNullable<NotificationPayload>,
+): payload is ModerationPushPayload {
+  return payload.reason === 'moderation-inbox'
+}
+
 const DEFAULT_HANDLER_OPTIONS = {
   shouldShowBanner: false,
   shouldShowList: false,
@@ -103,15 +127,49 @@ let storedAccountSwitchPayload: NotificationPayload
 /**
  * Used to ensure we don't handle the same notification twice
  */
-let lastHandledNotificationDateDedupe = 0
+let lastHandledNotification: {identifier: string; date: number} | undefined
+
+/**
+ * Clear the tapped push and other ordinary pushes without clearing moderation
+ * alerts, which lead to separate items in the moderation inbox.
+ */
+async function dismissOpenedPush(identifier: string, moderation: boolean) {
+  await Notifications.dismissNotificationAsync(identifier)
+  if (moderation) return
+
+  const presented = await Notifications.getPresentedNotificationsAsync()
+  await Promise.all(
+    presented.flatMap(notification => {
+      const {request} = notification
+      if (
+        request.identifier === identifier ||
+        !request.trigger ||
+        typeof request.trigger !== 'object' ||
+        !('type' in request.trigger) ||
+        request.trigger.type !== 'push'
+      ) {
+        return []
+      }
+      const data = IS_IOS ? request.trigger.payload : request.content.data
+      if (
+        data &&
+        typeof data.reason === 'string' &&
+        data.reason !== 'moderation-inbox'
+      ) {
+        return [Notifications.dismissNotificationAsync(request.identifier)]
+      }
+      return []
+    }),
+  )
+}
 
 export function useNotificationsHandler() {
   const ax = useAnalytics()
+  const queryClient = useQueryClient()
   // eslint-disable-next-line react-compiler/react-compiler
   const logger = ax.logger.useChild(ax.logger.Context.Notifications)
-  const queryClient = useQueryClient()
   const {currentAccount, accounts} = useSession()
-  const {onPressSwitchAccount} = useAccountSwitcher()
+  const {onPressSwitchAccount, pendingDid} = useAccountSwitcher()
   const navigation = useNavigation<NavigationProp>()
   const {currentConvoId} = useCurrentConvoId()
   const {setShowLoggedOut} = useLoggedOutViewControls()
@@ -215,22 +273,49 @@ export function useNotificationsHandler() {
         importance: Notifications.AndroidImportance.HIGH,
       },
     )
+    void Notifications.setNotificationChannelAsync(
+      'moderation-inbox' satisfies NotificationReason,
+      {
+        name: l`Moderation updates`,
+        importance: Notifications.AndroidImportance.HIGH,
+        showBadge: false,
+      },
+    )
   }, [l])
 
   useEffect(() => {
     const handleNotification = (payload?: NotificationPayload) => {
       if (!payload) return
 
+      if (isModerationNotificationPayload(payload)) {
+        if (payload.recipientDid !== currentAccount?.did) {
+          // A switch already in progress cannot be redirected to another
+          // account. Preserve its destination until the switch finishes.
+          if (pendingDid && pendingDid !== payload.recipientDid) return
+          storePayloadForAccountSwitch(payload)
+          if (pendingDid) return
+          closeAllActiveElements()
+          const account = accounts.find(a => a.did === payload.recipientDid)
+          if (account) void onPressSwitchAccount(account, 'Notification')
+          else setShowLoggedOut(true)
+          return
+        }
+        void queryClient.invalidateQueries({
+          queryKey: ['moderation-inbox', {did: payload.recipientDid}],
+        })
+        void navigate(moderationPushDestination(payload))
+        return
+      }
+
       if (isChatNotificationPayload(payload)) {
         logger.debug(`useNotificationsHandler: handling chat notification`, {
           payload,
         })
 
-        if (
-          payload.recipientDid !== currentAccount?.did &&
-          !storedAccountSwitchPayload
-        ) {
+        if (payload.recipientDid !== currentAccount?.did) {
+          if (pendingDid && pendingDid !== payload.recipientDid) return
           storePayloadForAccountSwitch(payload)
+          if (pendingDid) return
           closeAllActiveElements()
 
           const account = accounts.find(a => a.did === payload.recipientDid)
@@ -246,7 +331,7 @@ export function useNotificationsHandler() {
         ) {
           // chat-added-to-group routes to the convo because the recipient was
           // just added and now has access.
-          navigation.dispatch(state => {
+          navigation.dispatch((state: NavigationState) => {
             if (state.routes[0].name === 'Messages') {
               if (
                 state.routes[state.routes.length - 1].name ===
@@ -270,30 +355,24 @@ export function useNotificationsHandler() {
                 })
               }
             } else {
-              return CommonActions.navigate('MessagesTab', {
-                screen: 'Messages',
-                params: {
-                  pushToConversation: payload.convoId,
-                },
+              return getMessagesNavigationAction({
+                pushToConversation: payload.convoId,
               })
             }
           })
         } else {
           // chat-removed-from-group, chat-join-request-rejected: the convo is
           // no longer accessible to the recipient, so just open the list.
-          navigation.dispatch(
-            CommonActions.navigate('MessagesTab', {screen: 'Messages'}),
-          )
+          navigation.dispatch(getMessagesNavigationAction())
         }
       } else {
         const url = notificationToURL(payload)
 
         if (url === '/notifications') {
-          resetToTab('NotificationsTab')
+          resetToTab('Notifications')
         } else if (url) {
           const [screen, params] = router.matchPath(url)
-          // @ts-expect-error router is not typed :/ -sfn
-          navigation.navigate('HomeTab', {screen, params})
+          void navigateToPath(url)
           logger.debug(`useNotificationsHandler: navigate`, {
             screen,
             params,
@@ -307,6 +386,18 @@ export function useNotificationsHandler() {
         const payload = getNotificationPayload(e)
 
         if (!payload) return Promise.resolve(DEFAULT_HANDLER_OPTIONS)
+
+        if (isModerationNotificationPayload(payload)) {
+          void queryClient.invalidateQueries({
+            queryKey: ['moderation-inbox', {did: payload.recipientDid}],
+          })
+          return Promise.resolve({
+            shouldShowList: true,
+            shouldShowBanner: true,
+            shouldPlaySound: false,
+            shouldSetBadge: false,
+          } satisfies Notifications.NotificationBehavior)
+        }
 
         logger.debug('useNotificationsHandler: incoming', {e, payload})
 
@@ -329,16 +420,20 @@ export function useNotificationsHandler() {
           } satisfies Notifications.NotificationBehavior)
         }
 
-        // Any notification other than a chat message should invalidate the unread page
-        invalidateCachedUnreadPage()
         return Promise.resolve(DEFAULT_HANDLER_OPTIONS)
       },
     })
 
     const responseReceivedListener =
       Notifications.addNotificationResponseReceivedListener(e => {
-        if (e.notification.date === lastHandledNotificationDateDedupe) return
-        lastHandledNotificationDateDedupe = e.notification.date
+        const {identifier} = e.notification.request
+        const {date} = e.notification
+        if (
+          lastHandledNotification?.identifier === identifier &&
+          lastHandledNotification.date === date
+        )
+          return
+        lastHandledNotification = {identifier, date}
 
         logger.debug('useNotificationsHandler: response received', {
           actionIdentifier: e.actionIdentifier,
@@ -360,24 +455,30 @@ export function useNotificationsHandler() {
             causedBoot: false,
           })
 
-          invalidateCachedUnreadPage()
-          void truncateAndInvalidate(queryClient, RQKEY_NOTIFS('all'))
-
+          // The Notifications screen refreshes itself, as it decides what's seen
           if (
-            payload.reason === 'mention' ||
-            payload.reason === 'quote' ||
-            payload.reason === 'reply'
+            !isChatNotificationPayload(payload) &&
+            !isModerationNotificationPayload(payload)
           ) {
-            void truncateAndInvalidate(queryClient, RQKEY_NOTIFS('mentions'))
+            emitPushNotificationOpened()
           }
 
-          logger.debug('Notifications: handleNotification', {
-            content: e.notification.request.content,
-            payload: payload,
-          })
+          if (!isModerationNotificationPayload(payload)) {
+            logger.debug('Notifications: handleNotification', {
+              content: e.notification.request.content,
+              payload: payload,
+            })
+          }
 
           handleNotification(payload)
-          void Notifications.dismissAllNotificationsAsync()
+          void dismissOpenedPush(
+            identifier,
+            isModerationNotificationPayload(payload),
+          ).catch(error => {
+            notyLogger.error('useNotificationsHandler: error dismissing push', {
+              error,
+            })
+          })
           // Also clear the native `lastResponse` cache. Otherwise a subsequent
           // `getLastNotificationResponse()` (e.g. on an account-switch remount,
           // which re-runs `handlePushNotificationEntry`) would replay this
@@ -401,11 +502,14 @@ export function useNotificationsHandler() {
     // Whenever currentAccount changes, we should try to handle it again.
     if (
       storedAccountSwitchPayload &&
-      isChatNotificationPayload(storedAccountSwitchPayload) &&
+      (isChatNotificationPayload(storedAccountSwitchPayload) ||
+        (isModerationNotificationPayload(storedAccountSwitchPayload) &&
+          isNavigationReady())) &&
       currentAccount?.did === storedAccountSwitchPayload.recipientDid
     ) {
-      handleNotification(storedAccountSwitchPayload)
+      const payload = storedAccountSwitchPayload
       storedAccountSwitchPayload = undefined
+      handleNotification(payload)
     }
 
     return () => {
@@ -414,7 +518,6 @@ export function useNotificationsHandler() {
   }, [
     ax,
     logger,
-    queryClient,
     currentAccount,
     currentConvoId,
     accounts,
@@ -422,12 +525,27 @@ export function useNotificationsHandler() {
     currentAccount?.did,
     navigation,
     onPressSwitchAccount,
+    pendingDid,
+    queryClient,
     setShowLoggedOut,
   ])
 }
 
 export function storePayloadForAccountSwitch(payload: NotificationPayload) {
   storedAccountSwitchPayload = payload
+}
+
+export function takeStoredModerationPush(did?: string) {
+  const payload = storedAccountSwitchPayload
+  if (
+    !payload ||
+    !isModerationNotificationPayload(payload) ||
+    payload.recipientDid !== did
+  ) {
+    return undefined
+  }
+  storedAccountSwitchPayload = undefined
+  return payload
 }
 
 export function getNotificationPayload(
@@ -446,6 +564,9 @@ export function getNotificationPayload(
     IS_IOS ? e.request.trigger.payload : e.request.content.data
   ) as NotificationPayload
 
+  if (payload?.reason === 'moderation-inbox') {
+    return parseModerationPush(payload)
+  }
   if (payload && payload.reason) {
     return payload
   } else {

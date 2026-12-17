@@ -4,8 +4,8 @@ import {describe, expect, it, jest} from '@jest/globals'
 import {
   isOauthAppViewGetProfilePath,
   isOauthGetSessionPath,
-  oauthAgentToSessionAccount,
   oauthResumeSession,
+  oauthSessionToAccount,
   protectOauthSessionFromAppViewGetProfile,
   protectOauthSessionFromGetSessionInvalidToken,
   publicAppViewGetProfileUrl,
@@ -71,36 +71,12 @@ function mockPublicProfileFetch(handle: string | null, ok = true) {
   } as Response)
 }
 
-describe('oauthAgentToSessionAccount', () => {
-  it('skips getSession when fetchHandler is missing and never uses DPoP getProfile', async () => {
+describe('oauthSessionToAccount', () => {
+  it('skips getSession when fetchHandler is missing', async () => {
     const fetchMock = mockPublicProfileFetch('jonathanwarden.com')
-    const agent = {
-      configureProxy: jest.fn(),
-      com: {
-        atproto: {
-          server: {
-            getSession: jest.fn(() =>
-              Promise.reject(new Error('getSession must not run for OAuth')),
-            ),
-          },
-        },
-      },
-      app: {
-        bsky: {
-          actor: {
-            getProfile: jest.fn(() =>
-              Promise.reject(
-                new Error('DPoP getProfile must not run for OAuth'),
-              ),
-            ),
-          },
-        },
-      },
-    }
 
     try {
-      const account = await oauthAgentToSessionAccount(
-        agent,
+      const account = await oauthSessionToAccount(
         oauthSession() as unknown as OAuthSession,
       )
 
@@ -111,8 +87,6 @@ describe('oauthAgentToSessionAccount', () => {
         pdsUrl: 'https://truffle.us-east.host.bsky.network',
         emailConfirmed: undefined,
       })
-      expect(agent.com.atproto.server.getSession).not.toHaveBeenCalled()
-      expect(agent.app.bsky.actor.getProfile).not.toHaveBeenCalled()
       expect(fetchMock).toHaveBeenCalledWith(
         publicAppViewGetProfileUrl('did:plc:alice'),
         expect.objectContaining({method: 'GET'}),
@@ -124,35 +98,15 @@ describe('oauthAgentToSessionAccount', () => {
 
   it('falls back to the DID when public getProfile fails', async () => {
     const fetchMock = mockPublicProfileFetch(null, false)
-    const agent = {
-      configureProxy: jest.fn(),
-      com: {
-        atproto: {
-          server: {
-            getSession: jest.fn(),
-          },
-        },
-      },
-      app: {
-        bsky: {
-          actor: {
-            getProfile: jest.fn(() => Promise.reject(new Error('Unavailable'))),
-          },
-        },
-      },
-    }
 
     try {
-      const account = await oauthAgentToSessionAccount(
-        agent,
+      const account = await oauthSessionToAccount(
         oauthSession() as unknown as OAuthSession,
       )
 
       expect(account.did).toBe('did:plc:alice')
       expect(account.handle).toBe('did:plc:alice')
       expect(account.isOauthSession).toBe(true)
-      expect(agent.com.atproto.server.getSession).not.toHaveBeenCalled()
-      expect(agent.app.bsky.actor.getProfile).not.toHaveBeenCalled()
     } finally {
       fetchMock.mockRestore()
     }
@@ -175,8 +129,7 @@ describe('oauthAgentToSessionAccount', () => {
     )
 
     try {
-      const account = await oauthAgentToSessionAccount(
-        {},
+      const account = await oauthSessionToAccount(
         oauthSession({fetchHandler}) as unknown as OAuthSession,
       )
 
@@ -199,8 +152,7 @@ describe('oauthAgentToSessionAccount', () => {
     )
 
     try {
-      const account = await oauthAgentToSessionAccount(
-        {},
+      const account = await oauthSessionToAccount(
         oauthSession({fetchHandler}) as unknown as OAuthSession,
       )
 
