@@ -1,8 +1,6 @@
 import {Dimensions} from 'react-native'
 
-import {IS_WEB} from '#/env'
-
-const {height: SCREEN_HEIGHT} = Dimensions.get('window')
+import {IS_WEB, IS_WEB_SAFARI} from '#/env'
 
 /**
  * Host for YouTube iframe player pages.
@@ -45,6 +43,7 @@ export const embedPlayerSources = [
   'klipy',
   'flickr',
   'bandcamp',
+  'freemix',
 ] as const
 
 export type EmbedPlayerSource = (typeof embedPlayerSources)[number]
@@ -68,6 +67,7 @@ export type EmbedPlayerType =
   | 'flickr_album'
   | 'bandcamp_album'
   | 'bandcamp_track'
+  | 'freemix_track'
 
 export function getEmbedPlayerMediaType(
   type: EmbedPlayerType,
@@ -85,7 +85,8 @@ export function getEmbedPlayerMediaType(
     type.startsWith('spotify_') ||
     type.startsWith('soundcloud_') ||
     type.startsWith('apple_music_') ||
-    type.startsWith('bandcamp_')
+    type.startsWith('bandcamp_') ||
+    type.startsWith('freemix_')
   ) {
     return 'audio'
   }
@@ -105,6 +106,7 @@ export const externalEmbedLabels: Record<EmbedPlayerSource, string> = {
   soundcloud: 'SoundCloud',
   flickr: 'Flickr',
   bandcamp: 'Bandcamp',
+  freemix: 'FreeMix',
 }
 
 /**
@@ -139,6 +141,22 @@ export interface EmbedPlayerParams {
 const giphyRegex = /media(?:[0-4]\.giphy\.com|\.giphy\.com)/i
 const gifFilenameRegex = /^(\S+)\.(webp|gif|mp4)$/i
 
+/** AT Protocol TID, i.e. the rkey of a `fm.freemix.track` record */
+const freemixRkeyRegex = /^[2-7a-z]{13}$/
+
+/** staging.freemix.fm is FreeMix's live test environment */
+const freemixHosts = ['app.freemix.fm', 'staging.freemix.fm']
+
+/**
+ * Converts a YouTube `t` param such as `90`, `90s` or `1h2m3s` to seconds.
+ */
+function parseYouTubeStart(t: string | null) {
+  const match = t?.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/)
+  if (!match) return 0
+  const [, h = 0, m = 0, s = 0] = match
+  return Number(h) * 3600 + Number(m) * 60 + Number(s)
+}
+
 export function parseEmbedPlayerFromUrl(
   url: string,
 ): EmbedPlayerParams | undefined {
@@ -152,8 +170,7 @@ export function parseEmbedPlayerFromUrl(
   // youtube
   if (urlp.hostname === 'youtu.be') {
     const videoId = urlp.pathname.split('/')[1]
-    const t = urlp.searchParams.get('t') ?? '0'
-    const seek = encodeURIComponent(t.replace(/s$/, ''))
+    const seek = parseYouTubeStart(urlp.searchParams.get('t'))
 
     if (videoId) {
       return {
@@ -177,8 +194,7 @@ export function parseEmbedPlayerFromUrl(
       isShorts || isLive
         ? shortOrLiveVideoId
         : (urlp.searchParams.get('v') as string)
-    const t = urlp.searchParams.get('t') ?? '0'
-    const seek = encodeURIComponent(t.replace(/s$/, ''))
+    const seek = parseYouTubeStart(urlp.searchParams.get('t'))
 
     if (videoId) {
       return {
@@ -340,12 +356,22 @@ export function parseEmbedPlayerFromUrl(
   }
 
   if (urlp.hostname === 'vimeo.com' || urlp.hostname === 'www.vimeo.com') {
-    const [__, videoId] = urlp.pathname.split('/')
+    const [__, videoId, pathHash] = urlp.pathname.split('/')
     if (videoId) {
+      /*
+       * Unlisted videos only play in the embed player when it's given the
+       * privacy hash, which share links carry as `/<id>/<hash>`.
+       */
+      const hash = pathHash || urlp.searchParams.get('h')
+      const playerUrl = new URL(`https://player.vimeo.com/video/${videoId}`)
+      if (hash && /^[a-f0-9]+$/i.test(hash)) {
+        playerUrl.searchParams.set('h', hash)
+      }
+      playerUrl.searchParams.set('autoplay', '1')
       return {
         type: 'vimeo_video',
         source: 'vimeo',
-        playerUri: `https://player.vimeo.com/video/${videoId}?autoplay=1`,
+        playerUri: playerUrl.toString(),
       }
     }
   }
@@ -563,6 +589,26 @@ export function parseEmbedPlayerFromUrl(
         return undefined
     }
   }
+
+  // freemix
+  if (freemixHosts.includes(urlp.hostname)) {
+    const segments = urlp.pathname.split('/').filter(Boolean)
+    /*
+     * /track/{actor}/{rkey} is the canonical track URL. Other paths, such as
+     * /track/{actor}/{rkey}/tree (remix-tree view), fall through to a link card.
+     */
+    if (segments[0] === 'track' && segments.length === 3) {
+      const [, actor, rkey] = segments
+      if (freemixRkeyRegex.test(rkey)) {
+        return {
+          type: 'freemix_track',
+          source: 'freemix',
+          // the player lives on the same host as the track URL
+          playerUri: `https://${urlp.hostname}/embed/${actor}/${rkey}`,
+        }
+      }
+    }
+  }
 }
 
 export function getPlayerAspect({
@@ -574,6 +620,13 @@ export function getPlayerAspect({
   hasThumb: boolean
   width: number
 }): {aspectRatio?: number; height?: number} {
+  /*
+   * The FreeMix player has a fixed intrinsic height, so it doesn't need a
+   * thumb to size the frame. Without this, posts lacking a thumb fall back to
+   * 16:9 and the player renders with a large dead area below it.
+   */
+  if (type === 'freemix_track') return {height: 175}
+
   if (!hasThumb) return {aspectRatio: 16 / 9}
 
   switch (type) {
@@ -582,7 +635,7 @@ export function getPlayerAspect({
     case 'vimeo_video':
       return {aspectRatio: 16 / 9}
     case 'youtube_short':
-      if (SCREEN_HEIGHT < 600) {
+      if (Dimensions.get('window').height < 600) {
         return {aspectRatio: (9 / 16) * 1.75}
       } else {
         return {aspectRatio: (9 / 16) * 1.5}
@@ -632,6 +685,27 @@ export function getGiphyMetaUri(url: URL) {
   }
 }
 
+/**
+ * `<source>` list for a GIF's video encodes. The browser picks the first one
+ * it can play, so WebM (much smaller) goes first, except on Safari: WebKit's
+ * WebM player stops a looping video at the second loop boundary
+ * (https://bugs.webkit.org/show_bug.cgi?id=326979, fixed in WebKit but not
+ * yet in a stable Safari release), so Safari gets the MP4.
+ */
+export function gifVideoSources({
+  webm,
+  mp4,
+}: {
+  webm?: string
+  mp4?: string
+}): {src: string; type: string}[] {
+  const sources: {src: string; type: string}[] = []
+  if (webm) sources.push({src: webm, type: 'video/webm'})
+  if (mp4) sources.push({src: mp4, type: 'video/mp4'})
+  if (IS_WEB_SAFARI) sources.reverse()
+  return sources
+}
+
 export function parseTenorGif(urlp: URL):
   | {success: false}
   | {
@@ -678,17 +752,12 @@ export function parseTenorGif(urlp: URL):
 
   if (IS_WEB) {
     // Tenor encodes the format in the ID prefix: AAAP3 = webm, AAAP1 = mp4.
-    // Provide both as <source> tags so the browser picks via canPlayType
-    // instead of relying on user-agent sniffing.
     const webmUrl = `https://t.gifs.bsky.app/${id.replace('AAAAC', 'AAAP3')}/${filename.replace('.gif', '.webm')}`
     const mp4Url = `https://t.gifs.bsky.app/${id.replace('AAAAC', 'AAAP1')}/${filename.replace('.gif', '.mp4')}`
     return {
       success: true,
       playerUri: mp4Url,
-      playerSources: [
-        {src: webmUrl, type: 'video/webm'},
-        {src: mp4Url, type: 'video/mp4'},
-      ],
+      playerSources: gifVideoSources({webm: webmUrl, mp4: mp4Url}),
       dimensions,
     }
   }
@@ -778,16 +847,10 @@ export function parseKlipyGif(urlp: URL):
       return u.href
     }
 
-    const sources: {src: string; type: string}[] = []
-    if (webmSlug) {
-      sources.push({
-        src: buildVideoUrl(webmSlug, 'webm'),
-        type: 'video/webm',
-      })
-    }
-    if (mp4Slug) {
-      sources.push({src: buildVideoUrl(mp4Slug, 'mp4'), type: 'video/mp4'})
-    }
+    const sources = gifVideoSources({
+      webm: webmSlug ? buildVideoUrl(webmSlug, 'webm') : undefined,
+      mp4: mp4Slug ? buildVideoUrl(mp4Slug, 'mp4') : undefined,
+    })
 
     // Prefer mp4 as the fallback `playerUri` for `<video src>` since it has
     // wider codec support across legacy browsers.

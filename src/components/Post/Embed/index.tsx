@@ -2,11 +2,16 @@ import {useCallback, useMemo} from 'react'
 import {View} from 'react-native'
 import {type $Typed} from '@atproto/lex'
 import {AtUri} from '@atproto/syntax'
-import {moderatePost} from '@bsky/sdk/moderation'
+import {
+  mergeModUIResults,
+  moderatePost,
+  moderateViewExternal,
+} from '@bsky/sdk/moderation'
 import {RichText as RichTextAPI} from '@bsky/sdk/richtext'
 import {Trans} from '@lingui/react/macro'
 import {useQueryClient} from '@tanstack/react-query'
 
+import {getEmbedCreator} from '#/lib/at-card'
 import {makeProfileLink} from '#/lib/routes/links'
 import {getChatInviteCodeFromUrl} from '#/lib/strings/url-helpers'
 import {useModerationOpts} from '#/state/preferences/moderation-opts'
@@ -14,17 +19,26 @@ import {unstableCacheProfileView} from '#/state/queries/profile'
 import {useSession} from '#/state/session'
 import {Link} from '#/view/com/util/Link'
 import {PostMeta} from '#/view/com/util/PostMeta'
+import {
+  POST_NUMBER_INLINE_OFFSET,
+  ThreadItemPostNumber,
+  useHasThreadItemPostNumber,
+} from '#/screens/PostThread/components/ThreadItemPostNumber'
 import {atoms as a, useTheme} from '#/alf'
 import {useInteractionState} from '#/components/hooks/useInteractionState'
 import {GalleryBleed} from '#/components/images/Gallery'
 import {ContentHider} from '#/components/moderation/ContentHider'
 import {PostAlerts} from '#/components/moderation/PostAlerts'
 import * as ReportDialogMetadataContext from '#/components/moderation/ReportDialog/ReportDialogMetadataContext'
+import {AtCard} from '#/components/Post/Embed/AtCard'
+import {getAtCardProvider} from '#/components/Post/Embed/AtCard/providers'
 import {StandardSiteEmbed} from '#/components/Post/Embed/StandardSiteEmbed'
 import {isStandardSiteEmbed} from '#/components/Post/Embed/StandardSiteEmbed/utils'
 import {RichText} from '#/components/RichText'
 import {Embed as StarterPackCard} from '#/components/StarterPack/StarterPackCard'
 import {SubtleHover} from '#/components/SubtleHover'
+import {Text} from '#/components/Typography'
+import {useAnalytics} from '#/analytics'
 import {app} from '#/lexicons'
 import * as bsky from '#/types/bsky'
 import {
@@ -32,6 +46,7 @@ import {
   type EmbedType,
   parseEmbed,
 } from '#/types/bsky/post'
+import {AtmosphereEmbed, getAtmosphereEmbedContent} from './AtmosphereEmbed'
 import {ChatInviteEmbed} from './ChatInviteEmbed'
 import {ExternalEmbed} from './ExternalEmbed'
 import {ModeratedFeedEmbed} from './FeedEmbed'
@@ -88,6 +103,7 @@ function MediaEmbed({
 }: CommonProps & {
   embed: TEmbed
 }) {
+  const ax = useAnalytics()
   switch (embed.type) {
     case 'images':
     case 'gallery': {
@@ -100,17 +116,26 @@ function MediaEmbed({
       )
     }
     case 'link': {
-      if (isStandardSiteEmbed(embed.view.external)) {
-        return (
-          <ContentHider
-            modui={rest.moderation?.ui('contentMedia')}
-            activeStyle={[a.mt_sm]}>
-            <StandardSiteEmbed
-              view={embed.view.external}
-              onEmbedInteractionCallback={rest.onOpen}
-              style={[a.mt_sm, rest.style]}
+      if (ax.features.enabled(ax.features.PostAtmosphereEmbedEnable)) {
+        const content = getAtmosphereEmbedContent(embed.view)
+        if (content) {
+          return (
+            <AtmosphereEmbed
+              {...rest}
+              content={content}
+              external={embed.view.external}
             />
-          </ContentHider>
+          )
+        }
+      }
+      const atProvider = getAtCardProvider(embed.view.external.uri)
+      if (atProvider || isStandardSiteEmbed(embed.view.external)) {
+        return (
+          <ExternalCardEmbed
+            embed={embed}
+            Card={atProvider ? AtCard : StandardSiteEmbed}
+            {...rest}
+          />
         )
       }
       const chatInviteCode = getChatInviteCodeFromUrl(embed.view.external.uri)
@@ -154,6 +179,48 @@ function MediaEmbed({
       return null
     }
   }
+}
+
+/*
+ * Renders rich external cards (AtCard, StandardSiteEmbed), respecting any
+ * moderation labels attached to the `viewExternal` itself. The SDK's
+ * `moderatePost` only covers post-level labels, so the external view's labels
+ * produce their own decision, merged into the card's `ContentHider` alongside
+ * the post-level media moderation.
+ */
+function ExternalCardEmbed({
+  embed,
+  Card,
+  ...rest
+}: CommonProps & {
+  embed: EmbedType<'link'>
+  Card: typeof AtCard | typeof StandardSiteEmbed
+}) {
+  const postModerationDecision = rest.moderation
+  const moderationOpts = useModerationOpts()
+  const external = embed.view.external
+
+  /*
+   * The card is both the "content" and the "media" of the embed, so merge
+   * the two contexts: label defs with `blurs: content` act on `contentView`,
+   * while defs with `blurs: media` act on `contentMedia`.
+   */
+  const moduis = [postModerationDecision?.ui('contentMedia')]
+  if (moderationOpts && external.labels?.length) {
+    const decision = moderateViewExternal(external, moderationOpts)
+    moduis.push(decision.ui('contentView'), decision.ui('contentMedia'))
+  }
+
+  return (
+    <ContentHider modui={mergeModUIResults(...moduis)} activeStyle={[a.mt_sm]}>
+      <Card
+        view={external}
+        authorDid={getEmbedCreator(rest.post?.record, external.uri)}
+        onEmbedInteractionCallback={rest.onOpen}
+        style={[a.mt_sm, rest.style]}
+      />
+    </ContentHider>
+  )
 }
 
 function RecordEmbed({
@@ -260,6 +327,7 @@ export function QuoteEmbed({
   isWithinQuote: parentIsWithinQuote,
   allowNestedQuotes: parentAllowNestedQuotes,
   viewContext,
+  post,
 }: Omit<CommonProps, 'viewContext'> & {
   embed?: EmbedType<'post'>
   /**
@@ -284,6 +352,18 @@ export function QuoteEmbed({
   const itemUrip = new AtUri(quote.uri)
   const itemHref = makeProfileLink(quote.author, 'post', itemUrip.rkey)
   const itemTitle = `Post by ${quote.author.handle}`
+  const postNumbering = embed?.view
+  const editedAt = embed?.view.editedAt
+  /*
+   * The quoting post's strongRef pins the version it quoted, so a different
+   * CID means the quoted post changed after being quoted. Also require
+   * `editedAt`, since a CID can differ for other reasons, such as a post
+   * deleted and recreated at the same rkey.
+   */
+  const quotedCid = getQuotedCid(post?.record)
+  const isEditedSinceQuoted =
+    !!editedAt && !!quotedCid && quotedCid !== embed?.view.cid
+  const showPostNumber = useHasThreadItemPostNumber(embed?.view)
 
   const richText = useMemo(() => {
     if (!bsky.isType(app.bsky.feed.post, quote.record)) return undefined
@@ -316,7 +396,9 @@ export function QuoteEmbed({
         moderation={moderation}
         showAvatar
         postHref={itemHref}
+        postUri={quote.uri}
         timestamp={quote.indexedAt}
+        editedAt={editedAt}
         linkDisabled
       />
       {moderation ? (
@@ -326,14 +408,22 @@ export function QuoteEmbed({
           style={[a.py_xs]}
         />
       ) : null}
-      {richText ? (
+      {richText?.text ? (
         <RichText
           value={richText}
           style={a.text_md}
           numberOfLines={20}
           disableLinks
+          suffixOffset={POST_NUMBER_INLINE_OFFSET}
+          suffix={
+            showPostNumber ? (
+              <ThreadItemPostNumber value={postNumbering} />
+            ) : undefined
+          }
         />
-      ) : null}
+      ) : (
+        <ThreadItemPostNumber inline={false} value={postNumbering} />
+      )}
       {quote.embed && (
         <Embed
           embed={quote.embed}
@@ -348,6 +438,11 @@ export function QuoteEmbed({
           // analytics to the quoted post rather than the parent.
           post={quote}
         />
+      )}
+      {isEditedSinceQuoted && (
+        <Text style={[a.pt_sm, a.text_sm, t.atoms.text_contrast_medium]}>
+          <Trans>Post was edited after being quoted</Trans>
+        </Text>
       )}
     </ReportDialogMetadataContext.Provider>
   )
@@ -373,12 +468,21 @@ export function QuoteEmbed({
                 />
               )}
               {linkDisabled ? (
-                <View style={[!active && a.p_md]} pointerEvents="none">
+                <View
+                  style={[
+                    !active && a.p_md,
+                    !active && isEditedSinceQuoted && a.pb_sm,
+                  ]}
+                  pointerEvents="none">
                   {contents}
                 </View>
               ) : (
                 <Link
-                  style={[!active && a.p_md]}
+                  style={[
+                    !active && a.p_md,
+                    // The notice's line height already pads it below
+                    !active && isEditedSinceQuoted && a.pb_sm,
+                  ]}
                   hoverStyle={t.atoms.border_contrast_high}
                   href={itemHref}
                   title={itemTitle}
@@ -394,4 +498,16 @@ export function QuoteEmbed({
       </View>
     </GalleryBleed>
   )
+}
+
+function getQuotedCid(record: unknown): string | undefined {
+  if (!bsky.isType(app.bsky.feed.post, record)) return undefined
+  const embed = record.embed
+  if (bsky.isType(app.bsky.embed.record, embed)) {
+    return embed.record.cid
+  }
+  if (bsky.isType(app.bsky.embed.recordWithMedia, embed)) {
+    return embed.record.record.cid
+  }
+  return undefined
 }

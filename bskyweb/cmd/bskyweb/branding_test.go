@@ -77,7 +77,7 @@ func TestBskywebTemplatesUseBluenotesProductBranding(t *testing.T) {
 }
 
 func TestWebIndexUsesBluenotesSplash(t *testing.T) {
-	content := readRepoFile(t, "web/index.html")
+	content := readRepoFile(t, "public/index.html")
 	for _, needle := range []string{
 		`content="Bluesky"`,
 		`content="Bluenotes"`,
@@ -85,7 +85,7 @@ func TestWebIndexUsesBluenotesSplash(t *testing.T) {
 		`viewBox="0 0 64 57"`,
 	} {
 		if strings.Contains(content, needle) {
-			t.Errorf("web/index.html still contains Bluesky splash branding %q", needle)
+			t.Errorf("public/index.html still contains Bluesky splash branding %q", needle)
 		}
 	}
 	for _, want := range []string{
@@ -95,7 +95,7 @@ func TestWebIndexUsesBluenotesSplash(t *testing.T) {
 		"https://bluenotes.social",
 	} {
 		if !strings.Contains(content, want) {
-			t.Errorf("web/index.html missing Blue Notes splash branding %q", want)
+			t.Errorf("public/index.html missing Blue Notes splash branding %q", want)
 		}
 	}
 }
