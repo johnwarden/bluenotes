@@ -55,6 +55,7 @@ jobs:
     needs: pre-deployment
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,8 +75,9 @@ jobs:
             echo "Unsupported runner architecture: $arch (expected x86_64)"
             exit 1
           fi
-          tarball="flyctl_${FLYCTL_VERSION}_Linux_x86_64.tar.gz"
-          url="https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/${tarball}"
+          tarball_name="flyctl_${FLYCTL_VERSION}_Linux_x86_64.tar.gz"
+          tarball="$RUNNER_TEMP/${tarball_name}"
+          url="https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/${tarball_name}"
           curl -fsSL -o "$tarball" "$url"
           echo "${FLYCTL_SHA256}  ${tarball}" | sha256sum --strict -c -
           bin_dir="$HOME/.fly/bin"
@@ -86,6 +88,9 @@ jobs:
           echo "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/flyctl" version
 
+      # ubuntu-latest already has a Docker daemon. --local-only builds there
+      # instead of Fly's remote builder / Depot, which has been stalling.
+      # DOCKER_BUILDKIT is required because Dockerfile uses RUN --mount=type=cache.
       - name: Deploy to Fly.io
         run: |
           fly deploy \
@@ -106,10 +111,11 @@ jobs:
             --env ROBOTS_DISALLOW_ALL=false \
             --env GOLOG_LOG_LEVEL=info \
             --env GEOLOCATION_URL=/ipcc \
-            --remote-only \
+            --local-only \
             --strategy canary
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          DOCKER_BUILDKIT: "1"
 
   post-deployment:
     name: Post-Deployment Validation
