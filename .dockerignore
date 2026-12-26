@@ -109,6 +109,7 @@ devbox.lock
 *.sqlite
 *.sqlite3
 *.db
+flyctl_*.tar.gz
 
 # Exclude mobile certificates and keys
 *.jks
