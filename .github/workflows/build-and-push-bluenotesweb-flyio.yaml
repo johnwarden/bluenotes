@@ -18,41 +18,11 @@ permissions:
   contents: read
 
 jobs:
-  pre-deployment:
-    name: Pre-Deployment Validation
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: package.json
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Compile i18n
-        run: pnpm intl:build
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Type check
-        run: pnpm typecheck
-
-      - name: Build test
-        run: pnpm build-web
-
+  # PR CI already ran lint, typecheck, i18n, tests, and web build. Do not
+  # re-run them here; deploy immediately so a post-merge red cannot stall
+  # production after the code has already shipped.
   deploy:
     name: Deploy to Fly.io
-    needs: pre-deployment
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
@@ -137,4 +107,4 @@ jobs:
       - name: Deployment notification
         run: |
           echo "✅ Successfully deployed to https://bluenotes.social/"
-          echo "Version: $(node -p 'require("./package.json").version')" || echo "Version: unknown"
+          echo "Commit: ${GITHUB_SHA}"
